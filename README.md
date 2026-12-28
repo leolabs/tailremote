@@ -4,25 +4,17 @@
 
 <img src="docs/assets/logo.png" width="88" height="88" alt="TailRemote" />
 
-# TailRemote
+# TailRemote Plus
 
-**The fastest remote desktop. 0.5 MB native host (macOS · Windows · Linux) over Tailscale & LAN.**
+This is a fork of [TailRemote](https://tailremote.com) that adds support for
+controlling settings via [URL parameters](#viewer-url-parameters), embedding the
+viewer in an iframe and streaming just one window on macOS.
 
-**[Native Apps: iPad, Android, Desktop & Steam Deck (via Steam) · Join TestFlight →](https://tailremote.com/apps)**
+These changes are 100% vibe-coded for my own use cases, but feel free to use it
+if you find the features helpful. If you like the project, please support its
+original creator.
 
 **[Website](https://tailremote.com)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Support](https://buymeacoffee.com/lewisorton)**
-
-<sub>
-<b>English</b> ·
-<a href="docs/i18n/README.zh-CN.md">简体中文</a> ·
-<a href="docs/i18n/README.zh-TW.md">繁體中文</a> ·
-<a href="docs/i18n/README.ja.md">日本語</a> ·
-<a href="docs/i18n/README.ko.md">한국어</a> ·
-<a href="docs/i18n/README.de.md">Deutsch</a> ·
-<a href="docs/i18n/README.fr.md">Français</a> ·
-<a href="docs/i18n/README.es.md">Español</a> ·
-<a href="docs/i18n/README.pt.md">Português</a>
-</sub>
 
 <br /><br />
 
