@@ -78,6 +78,27 @@ Or, if you prefer the traditional way:
 
 > **Restrictive Tailscale grants / firewalls:** the web UI uses `tcp:7443`, while WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both from viewer to host so ICE does not stall at `checking`.
 
+### Viewer URL parameters
+
+Add these to the viewer's address to set how it starts, for example in a bookmark or an iframe. They aren't access control: anyone with the link can change them.
+
+| Parameter | Effect |
+| :--- | :--- |
+| `display=2` | Starts on the second display, counting as in the toolbar. |
+| `audio=true` / `audio=false` | Starts with sound on or off. Browsers may keep sound muted until the first click or tap. |
+| `mouse=true` / `mouse=false` | On touch devices, shows or hides the on-screen mouse buttons. Dragging moves the cursor either way. |
+| `touch=direct` / `touch=mouse` | On touch devices, taps click where you touch, or dragging moves the cursor. |
+| `input=false` | Watch only: no mouse, keyboard, clipboard or file drops are sent to the host. |
+| `datasaver=true` / `datasaver=false` | Starts with Data Saver on or off. |
+| `hideui=true` | Hides all controls. Sign-in prompts, errors and messages still appear. |
+| `codec=h264` / `codec=h265` | Prefers one video codec. |
+
+```html
+<iframe src="http://192.168.1.78:7444/t/YOURCODE?hideui=true&display=2" allow="autoplay; fullscreen"></iframe>
+```
+
+Embedding requires macOS in LAN / VPN mode, with the page's host added under **Allowed iframe hosts**. On Windows and Linux, use `/?token=YOURCODE&display=2` instead of `/t/YOURCODE?display=2`.
+
 <br />
 
 ## How It Compares

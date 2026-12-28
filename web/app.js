@@ -10,6 +10,7 @@ import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
+import { displayPath, parseViewerParams } from './url-params.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -54,7 +55,18 @@ function startViewer() {
   initLanguage();
   const codecQuery = new URLSearchParams(location.search).get('codec')?.toLowerCase();
   const debugCodec = codecQuery === 'h264' ? 'H264' : codecQuery === 'h265' ? 'H265' : 'auto';
+  const params = parseViewerParams(location.search);
+  const readOnly = params.input === false;
+  // Starting values from the URL. They apply until the user changes the setting and are never saved.
+  const prefOverrides = Object.fromEntries(Object.entries({
+    audio: params.audio,
+    touch: params.touch ?? (params.mouse === undefined ? undefined : 'mouse'),
+    dataSaver: params.dataSaver,
+  }).filter(([, value]) => value !== undefined));
+  let storedPrefs = {};
+  const clearPrefOverride = (key) => { delete prefOverrides[key]; };
   document.body.classList.add('view-mode');
+  document.body.classList.toggle('hide-ui', Boolean(params.hideUI));
   const video = $('screen');
   const touchViewer =
     matchMedia('(pointer: coarse)').matches ||
@@ -66,6 +78,7 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
+  toolbar.hidden = Boolean(params.hideUI);
   let host, display, prefs, input, panels, transfer, displaySwitcher, session, overlay;
   let hideTimer;
   let viewerHz = 60;
@@ -132,7 +145,11 @@ function startViewer() {
   const prefKey = () => 'tailremote.display.' + display.id;
   function save() {
     if (!display || !prefs) return;
-    writeStorage('localStorage', prefKey(), JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key]) => key !== 'codec'))));
+    writeStorage('localStorage', prefKey(), JSON.stringify(Object.fromEntries(
+      Object.entries(prefs)
+        .filter(([key]) => key !== 'codec')
+        .map(([key, value]) => [key, key in prefOverrides ? storedPrefs[key] : value]),
+    )));
   }
   const setLabel = (id, text) => {
     const el = $(id);
@@ -178,6 +195,7 @@ function startViewer() {
     const activeSession = getCurrent();
     if (!prefs || !activeSession?.id) return;
     const enable = !(prefs.audio && !video.muted);
+    clearPrefOverride('audio');
     prefs.audio = enable;
     save();
     video.muted = !enable;
@@ -338,7 +356,8 @@ function startViewer() {
           ? decodeURIComponent(location.pathname.split('/')[2] || '')
           : null;
       const id = routeID ?? readStorage('localStorage', 'tailremote.lastDisplay');
-      let next = host.displays.find((d) => d.id === id);
+      const number = parseViewerParams(location.search).display;
+      let next = (number && host.displays[number - 1]) || host.displays.find((d) => d.id === id);
       const fellBackFromRoute = Boolean(routeID && !next);
       next ??= host.displays.find((d) => d.primary) || host.displays[0];
       if (!host.screenRecording && host.platform === 'macos')
@@ -348,7 +367,7 @@ function startViewer() {
         return;
       }
       if (fellBackFromRoute) {
-        history.replaceState(null, '', '/display/' + encodeURIComponent(next.id));
+        history.replaceState(null, '', displayPath(next.id, location.search));
       }
       await selectDisplay(next, false, generation);
     } catch (error) {
@@ -396,13 +415,15 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    storedPrefs = { ...prefs };
+    Object.assign(prefs, prefOverrides);
     prefs.codec = debugCodec;
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
     save();
     writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
-    const path = '/display/' + encodeURIComponent(display.id) + location.search;
+    const path = displayPath(display.id, location.search, { keepDisplay: !push });
     if (push) history.pushState(null, '', path);
     else if (location.pathname !== path) history.replaceState(null, '', path);
     document.title =
@@ -475,7 +496,7 @@ function startViewer() {
         } else {
           const fallback = status.displays.find((d) => d.primary) || status.displays[0];
           if (fallback) {
-            history.replaceState(null, '', '/display/' + encodeURIComponent(fallback.id));
+            history.replaceState(null, '', displayPath(fallback.id, location.search));
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
             panels?.closePanel();
@@ -539,6 +560,7 @@ function startViewer() {
   $('dataSaverButton').onclick = () => {
     if (overlay.hostUpdating || !display || !prefs) return;
     session.resetStartupRecovery();
+    clearPrefOverride('dataSaver');
     prefs.dataSaver = true;
     prefs.fps = streamMode(prefs).fps;
     save();
@@ -593,6 +615,7 @@ function startViewer() {
     getDisplay,
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
+    readOnly,
   });
   input = installInput({
     zoom,
@@ -600,7 +623,9 @@ function startViewer() {
     stage,
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
-    mode: () => (prefs?.touch === 'direct' ? 'direct' : 'mouse'),
+    readOnly,
+    // Watching only: keep the local pan and zoom gestures, without a cursor that does nothing.
+    mode: () => (readOnly || prefs?.touch === 'direct' ? 'direct' : 'mouse'),
     getHost,
     getSwapCtrlCmd,
     send: (data) => getCurrent()?.sendInput(data) ?? false,
@@ -622,6 +647,8 @@ function startViewer() {
     getDisplay,
     setDisplay,
     getPrefs,
+    clearPrefOverride,
+    hideUI: params.hideUI,
     getSwapCtrlCmd,
     setSwapCtrlCmd,
     getCurrent,
@@ -665,7 +692,10 @@ function startViewer() {
     input,
     getHost,
     getPrefs,
+    clearPrefOverride,
     save,
+    hideDock: params.mouse === false,
+    hideControls: Boolean(params.hideUI) || readOnly,
     closePanel: panels.closePanel,
     restoreStageFocus,
   });

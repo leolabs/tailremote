@@ -158,4 +158,21 @@ final class DirectFrameHostsTests: XCTestCase {
         XCTAssertEqual(statuses, [401, 401, 401, 401, 429, 429])
         XCTAssertEqual(try get("/api/status", on: port, headers: ["X-TailRemote-Token": token]).status, 429)
     }
+
+    func testShortLinkKeepsViewerOptions() async throws {
+        let port = try unusedPort()
+        let query = "?hideui=true&display=2&token=\(token)&x=a%0D%0ASet-Cookie:b%26c%23d"
+        let options = "/?display=2&hideui=true&x=a%0D%0ASet%2DCookie%3Ab%26c%23d"
+
+        try await server.configureDirect(DirectNetworkConfig(enabled: true, port: port, token: token))
+        let plain = try get("/t/\(token)\(query)", on: port)
+        XCTAssertEqual(plain.status, 302)
+        XCTAssertEqual(plain.headers["location"], options)
+        XCTAssertTrue(try XCTUnwrap(plain.headers["set-cookie"]).hasPrefix("tr_direct=\(token);"))
+        // A wrong code still opens the passcode prompt with the same options.
+        XCTAssertEqual(try get("/t/WRONG1?hideui=true", on: port).headers["location"], "/?hideui=true")
+
+        try await server.configureDirect(DirectNetworkConfig(enabled: true, port: port, token: token, frameHosts: ["dash.local"]))
+        XCTAssertEqual(try get("/t/\(token)\(query)", on: port).headers["location"], options + "#t=\(token)")
+    }
 }

@@ -41,6 +41,8 @@ export function installPanels({
   getDisplay,
   setDisplay,
   getPrefs,
+  clearPrefOverride,
+  hideUI = false,
   getSwapCtrlCmd,
   setSwapCtrlCmd,
   getCurrent,
@@ -140,7 +142,7 @@ export function installPanels({
   }
 
   function openPanel(title, trigger, kind = '') {
-    if (!getPrefs() || !getDisplay()) return false;
+    if (hideUI || !getPrefs() || !getDisplay()) return false;
     if (panel.open && activeTrigger === trigger) {
       closePanel();
       return false;
@@ -249,7 +251,7 @@ export function installPanels({
                 const fallback = refreshed.displays.find((item) => item.primary) || refreshed.displays[0];
                 if (fallback) await selectDisplay(fallback, true);
                 else {
-                  history.replaceState(null, '', '/');
+                  history.replaceState(null, '', '/' + location.search);
                   await load();
                 }
               }
@@ -464,6 +466,7 @@ export function installPanels({
   function setDataSaver(enabled) {
     const currentPrefs = getPrefs();
     if (!currentPrefs) return;
+    clearPrefOverride('dataSaver');
     currentPrefs.dataSaver = Boolean(enabled);
     const mode = streamMode(currentPrefs);
     currentPrefs.fps = mode.fps;

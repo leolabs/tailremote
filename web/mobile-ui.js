@@ -15,7 +15,10 @@ export function installMobileUI({
   input,
   getHost,
   getPrefs,
+  clearPrefOverride,
   save,
+  hideDock = false,
+  hideControls = false,
   closePanel,
   restoreStageFocus,
 }) {
@@ -48,22 +51,24 @@ export function installMobileUI({
     }
     const prefs = getPrefs();
     if (!prefs) return;
-    const mouseOn = prefs.touch !== 'direct';
+    const trackpad = prefs.touch !== 'direct';
+    const mouseOn = trackpad && !hideDock;
     const kbOpen = !keyBar.hidden;
     if (draggingCount === 0) {
       mouseDock.style.transition = '';
       mouseDock.style.transform = '';
     }
     setDockHidden(mouseDock, !mouseOn || kbOpen);
-    mouseDock.hidden = false;
+    mouseDock.hidden = hideControls;
     if (dockKeyboard) {
       setClass(dockKeyboard, 'dock-solo', !mouseOn);
       setDockHidden(dockKeyboard, kbOpen);
       dockKeyboard.setAttribute('aria-pressed', String(kbOpen));
-      dockKeyboard.hidden = false;
+      dockKeyboard.hidden = hideControls;
     }
+    mouseButton.hidden = hideControls;
     mouseButton.setAttribute('aria-pressed', String(mouseOn));
-    if (mouseOn) input.showCursor();
+    if (trackpad) input.showCursor();
     else input.syncCursor();
   }
 
@@ -75,7 +80,9 @@ export function installMobileUI({
     input.flushPendingTap?.();
     const prefs = getPrefs();
     if (!prefs) return;
-    prefs.touch = prefs.touch === 'direct' ? 'mouse' : 'direct';
+    clearPrefOverride?.('touch');
+    prefs.touch = prefs.touch === 'direct' || hideDock ? 'mouse' : 'direct';
+    hideDock = false;
     save();
     refreshTouchMode();
     restoreStageFocus?.(mouseButton);

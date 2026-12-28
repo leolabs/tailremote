@@ -50,7 +50,7 @@ extension HostHTTPServer {
                     return HostResponse(
                         status: 302,
                         headers: [
-                            "location": embedBootstrapLocation(token: matchedToken),
+                            "location": bootstrapLocation(query: request.query, token: matchedToken),
                             "cache-control": "no-store",
                             "referrer-policy": "no-referrer",
                             "set-cookie": makeDirectCookie(token: matchedToken),
@@ -63,7 +63,7 @@ extension HostHTTPServer {
                 return HostResponse(
                     status: 302,
                     headers: [
-                        "location": "/",
+                        "location": bootstrapLocation(query: request.query),
                         "cache-control": "no-store",
                         "x-frame-options": "DENY",
                         "x-content-type-options": "nosniff"
@@ -137,12 +137,20 @@ extension HostHTTPServer {
         return resp
     }
 
+    /// Root URL that keeps the viewer options from a `/t/<token>` link.
     /// Embedded pages need the token themselves; a fragment hands it over without it reaching
     /// logs or referrers, and the page strips it from the URL right away.
-    private func embedBootstrapLocation(token: String) -> String {
-        guard !directConfig.frameHosts.isEmpty,
-              let encoded = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return "/" }
-        return "/#t=" + encoded
+    private func bootstrapLocation(query: [String: String], token: String? = nil) -> String {
+        func encode(_ value: String) -> String {
+            value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        }
+        let options = query.filter { $0.key != "token" }
+            .sorted { $0.key < $1.key }
+            .map { encode($0.key) + "=" + encode($0.value) }
+        var location = "/"
+        if !options.isEmpty { location += "?" + options.joined(separator: "&") }
+        if let token, !directConfig.frameHosts.isEmpty { location += "#t=" + encode(token) }
+        return location
     }
 
     private func makeBootstrapResponse(base: HostResponse, path: String, token: String) -> HostResponse {

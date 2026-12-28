@@ -17,6 +17,7 @@ export function installTouchInput({
   softKeyboard,
   mode,
   state,
+  readOnly = false,
   modifiers,
   pointAt,
   pointer,
@@ -542,7 +543,7 @@ export function installTouchInput({
       } else if (direct) {
         const target = pointAt(p.x, p.y);
         gesture.target = target;
-        if (target) {
+        if (target && !readOnly) {
           state.pos = target;
           holdTimer = setTimeout(() => {
             if (!gesture || !gesture.direct || gesture.moved || state.buttons) return;

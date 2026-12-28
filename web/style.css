@@ -1801,6 +1801,10 @@ dialog select:hover {
 body:not(.touch-mode) .touch-only {
   display: none !important;
 }
+/* ?hideui=true: connection screens and message toasts stay visible. */
+body.hide-ui :is(#toolbar, #revealBar, #statsHud, #mouseDock, #dockKeyboard, #keyBar, #panel, #dropDock, #dropCursorBadge) {
+  display: none !important;
+}
 @media (any-pointer: coarse), (max-width: 720px) {
   #toolbar {
     gap: 2px;

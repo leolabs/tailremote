@@ -97,7 +97,7 @@ async function collectDroppedItems(entries, fallbackFiles) {
   return { items, topLevelNames };
 }
 
-export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName, restoreStageFocus }) {
+export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName, restoreStageFocus, readOnly = false }) {
   let toastTimer = null;
   let toastHideTimer = null;
   let stageInteractionSeq = 0;
@@ -496,6 +496,17 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     });
   }
 
+  if (readOnly) {
+    // Refuse the drop, and keep the browser from navigating to the file.
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      window.addEventListener(type, (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.dataTransfer.dropEffect = 'none';
+      });
+    }
+  }
   window.addEventListener('dragenter', (e) => {
     if (!hasFiles(e) || !getCurrent()) return;
     e.preventDefault();
@@ -648,6 +659,6 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     hasActionToast: () => !$('transferToast').hidden && (!$('transferToastAction').hidden || surfaceOpen),
     syncClipboardBeforePaste: clipboard.syncClipboardBeforePaste,
     noteRemoteClipboardAction: clipboard.noteRemoteClipboardAction,
-    handleRemoteMessage: clipboard.handleRemoteMessage,
+    handleRemoteMessage: readOnly ? async () => {} : clipboard.handleRemoteMessage,
   };
 }

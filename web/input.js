@@ -9,8 +9,9 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
-  const rawTransmit = send;
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000, readOnly = false }) {
+  // Every input path ends here, so a read-only viewer can't send anything.
+  const rawTransmit = readOnly ? () => false : send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
   function transmit(event) {
@@ -443,7 +444,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   stage.addEventListener(
     'wheel',
     (event) => {
-      if (event.defaultPrevented) return;
+      if (readOnly || event.defaultPrevented) return;
       if (event.ctrlKey) event.preventDefault();
       const p = pointAt(event.clientX, event.clientY);
       if (!p) return;
@@ -475,6 +476,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   );
 
   function hardwareKey(event) {
+    if (readOnly) return;
     const down = event.type === 'keydown';
     const code = keyResolver.resolveEvent(event, (prev) => {
       if (held.delete(prev)) {
@@ -569,7 +571,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     !node || node === window || node === document ||
     node === document.body || node === document.documentElement;
   function fallbackHardwareKey(event) {
-    if (event.defaultPrevented || !keyResolver.hasResolvedKey(event)) return;
+    if (readOnly || event.defaultPrevented || !keyResolver.hasResolvedKey(event)) return;
     if (!isUnclaimedFocus(document.activeElement) || !isUnclaimedFocus(event.target)) return;
     if (connectionEl && !connectionEl.hidden) return;
     if (panelEl?.open) return;
@@ -612,6 +614,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     touchViewer,
     touchCursor,
     softKeyboard,
+    readOnly,
     mode,
     state,
     modifiers,
@@ -689,6 +692,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     if (document.hidden) releaseAll();
   });
   return {
+    readOnly,
     releaseAll,
     sendSas,
     openSoftKeyboard,
