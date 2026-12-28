@@ -250,7 +250,7 @@ final class DirectSameDeviceTests: XCTestCase {
     }
 
     @MainActor
-    func testSameDeviceCoexistenceAndCrossDeviceTakeover() async throws {
+    func testViewersFromDifferentDevicesCoexist() async throws {
         let host = HostController()
         let token = "A3K9M7"
         host.directConfig = DirectNetworkConfig(enabled: true, port: 7444, token: token)
@@ -329,31 +329,33 @@ final class DirectSameDeviceTests: XCTestCase {
         XCTAssertNotEqual(badB.status, 200)
         XCTAssertEqual(host.media.sessionCount, 2)
 
-        let bResp = try await sendOffer(clientIP: "203.0.113.9", clientId: "device-b-22222222")
-        XCTAssertEqual(bResp.status, 200)
-        let bID = try XCTUnwrap(try parseJSON(bResp.body)["sessionID"] as? String)
-        XCTAssertEqual(host.media.sessionCount, 1)
-        let a1After = await statsStatus(a1ID, clientIP: "203.0.113.5")
-        let a2After = await statsStatus(a2ID, clientIP: "203.0.113.5")
-        let bAlive = await statsStatus(bID, clientIP: "203.0.113.9")
-        XCTAssertEqual(a1After, 404)
-        XCTAssertEqual(a2After, 404)
-        XCTAssertEqual(bAlive, 200)
+        // Other devices, with or without a client ID, join instead of taking over.
+        var viewers = [(id: a1ID, ip: "203.0.113.5"), (id: a2ID, ip: "203.0.113.5")]
+        for (ip, clientId) in [("203.0.113.9", "device-b-22222222"), ("203.0.113.12", nil), ("203.0.113.15", "device-c-33333333")] {
+            let response = try await sendOffer(clientIP: ip, clientId: clientId)
+            XCTAssertEqual(response.status, 200)
+            viewers.append((try XCTUnwrap(try parseJSON(response.body)["sessionID"] as? String), ip))
+        }
+        XCTAssertEqual(host.media.sessionCount, 5)
+        for viewer in viewers {
+            let status = await statsStatus(viewer.id, clientIP: viewer.ip)
+            XCTAssertEqual(status, 200)
+        }
 
-        let legacyResp = try await sendOffer(clientIP: "203.0.113.12", clientId: nil)
-        XCTAssertEqual(legacyResp.status, 200)
-        let legacyID = try XCTUnwrap(try parseJSON(legacyResp.body)["sessionID"] as? String)
-        XCTAssertEqual(host.media.sessionCount, 2)
-
-        let cResp = try await sendOffer(clientIP: "203.0.113.15", clientId: "device-c-33333333")
-        XCTAssertEqual(cResp.status, 200)
-        let cID = try XCTUnwrap(try parseJSON(cResp.body)["sessionID"] as? String)
-        XCTAssertEqual(host.media.sessionCount, 1)
-        let bAfter = await statsStatus(bID, clientIP: "203.0.113.9")
-        let legacyAfter = await statsStatus(legacyID, clientIP: "203.0.113.12")
-        let cAlive = await statsStatus(cID, clientIP: "203.0.113.15")
-        XCTAssertEqual(bAfter, 404)
-        XCTAssertEqual(legacyAfter, 404)
-        XCTAssertEqual(cAlive, 200)
+        // Ending one session leaves the others alone.
+        let ended = viewers.remove(at: 2)
+        let deleted = await host.handle(HostRequest(
+            method: "DELETE", path: "/api/sessions/\(ended.id)", body: Data(),
+            local: false, direct: true, directToken: token,
+            clientIP: ended.ip, hostHeader: "192.168.1.10:7444"
+        ))
+        XCTAssertEqual(deleted.status, 200)
+        let endedStatus = await statsStatus(ended.id, clientIP: ended.ip)
+        XCTAssertEqual(endedStatus, 404)
+        XCTAssertEqual(host.media.sessionCount, 4)
+        for viewer in viewers {
+            let status = await statsStatus(viewer.id, clientIP: viewer.ip)
+            XCTAssertEqual(status, 200)
+        }
     }
 }

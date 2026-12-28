@@ -96,6 +96,8 @@ Add these to the viewer's address to set how it starts, for example in a bookmar
 
 You can also pick a window under **Display** in the toolbar, which puts it in the address for bookmarking. Watching a window leaves the host's desktop alone; clicking, scrolling or typing brings that window to the front. The lock screen isn't part of any window, so switch to a display to unlock the host.
 
+On macOS hosts, several browsers can connect at once, each with its own window or display. They share the host's mouse pointer and keyboard focus.
+
 ```html
 <iframe src="http://192.168.1.78:7444/t/YOURCODE?hideui=true&display=2" allow="autoplay; fullscreen"></iframe>
 ```

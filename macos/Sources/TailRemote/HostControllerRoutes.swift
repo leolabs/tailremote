@@ -179,7 +179,6 @@ extension HostController {
         let maxCaptureSize: (width: Int, height: Int)?
         let trace: Bool
         let switchDirection: Bool
-        let clientID: String?
     }
 
     @inline(never)
@@ -215,14 +214,11 @@ extension HostController {
             }
         let trace = try JSONObject.optBool(o, "trace") == true
         let switchDirection = (try JSONObject.optBool(o, "switchDirection") == true) && !req.direct
-        let rawClientID = try JSONObject.optString(o, "clientId")?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let clientID: String? = rawClientID.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
         return ParsedOffer(
             sdp: sdp, target: target, fps: fps, audio: audio,
             maxBitrateMbps: maxBitrateMbps, showCursor: showCursor,
             codec: codec, preferredCodec: preferredCodec, hdr: hdr, hevcLevel: hevcLevel,
-            maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection,
-            clientID: clientID
+            maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection
         )
     }
 
@@ -266,7 +262,7 @@ extension HostController {
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
                 hostIPs: hostIPs, viewer: viewer, direct: req.direct,
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
-                switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace
+                switchDirection: parsed.switchDirection, trace: parsed.trace
             )
             return ["sessionID": result.sessionID, "sdp": result.sdp]
         } catch {
