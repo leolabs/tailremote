@@ -1,4 +1,4 @@
-import { api, readStorage, writeStorage } from './api.js';
+import { api, readStorage, removeStorage, writeStorage } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -10,7 +10,7 @@ import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
-import { displayPath, parseViewerParams } from './url-params.js';
+import { displayPath, findWindow, parseViewerParams, windowPath, windowRef } from './url-params.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -84,6 +84,9 @@ function startViewer() {
   let viewerHz = 60;
   let viewerHzPending = true;
   let selectionGeneration = 0;
+  // The window to stream, as app and title. Kept while a display stands in for it.
+  let wantedWindow = null;
+  let lastWindowRetry = -Infinity;
 
   const getHost = () => host;
   const getDisplay = () => display;
@@ -142,7 +145,7 @@ function startViewer() {
     }
   });
 
-  const prefKey = () => 'tailremote.display.' + display.id;
+  const prefKey = () => 'tailremote.display.' + (display.isWindow ? 'window:' + (display.bundleID || display.app) : display.id);
   function save() {
     if (!display || !prefs) return;
     writeStorage('localStorage', prefKey(), JSON.stringify(Object.fromEntries(
@@ -164,7 +167,7 @@ function startViewer() {
     const target = viewerMatchTarget(host?.platform, { virtual: isWin && Boolean(display.isVirtual) });
     const curW = isWin ? (display.pixelWidth || display.width) : display.width;
     const curH = isWin ? (display.pixelHeight || display.height) : display.height;
-    const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
+    const mismatch = !phoneViewer && !display.isWindow && (curW !== target.width || curH !== target.height);
     $('displayMismatchDot').hidden = !mismatch;
     setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : t('panel.auto'));
     $('qualityButton').title = t('toolbar.streamTitle');
@@ -327,6 +330,20 @@ function startViewer() {
     $('addVirtualButton').hidden = status.virtualDisplays === false;
   }
 
+  async function fetchWindows(status) {
+    if (!status.windowCapture) return [];
+    try {
+      const windows = await api('/api/windows');
+      return Array.isArray(windows) ? windows : [];
+    } catch {
+      return [];
+    }
+  }
+
+  const displayFromParam = (status) => status.displays[(parseViewerParams(location.search).display ?? 0) - 1];
+  const primaryDisplay = (status) => status.displays.find((d) => d.primary) || status.displays[0];
+  const showWindowNotOpen = (name) => transfer.showToast(t('conn.windowNotOpen', { name }), 5000);
+
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
@@ -356,10 +373,18 @@ function startViewer() {
           ? decodeURIComponent(location.pathname.split('/')[2] || '')
           : null;
       const id = routeID ?? readStorage('localStorage', 'tailremote.lastDisplay');
-      const number = parseViewerParams(location.search).display;
-      let next = (number && host.displays[number - 1]) || host.displays.find((d) => d.id === id);
+      const fromParam = displayFromParam(host);
+      wantedWindow = parseViewerParams(location.search).window
+        ?? (routeID || fromParam ? null : readStorage('localStorage', 'tailremote.lastWindow'));
+      let next = null;
+      if (wantedWindow) {
+        next = findWindow(await fetchWindows(host), wantedWindow);
+        if (!isSelectionCurrent(generation)) return;
+      }
+      const windowMissing = Boolean(wantedWindow && !next && host.windowCapture);
+      next ??= fromParam || host.displays.find((d) => d.id === id);
       const fellBackFromRoute = Boolean(routeID && !next);
-      next ??= host.displays.find((d) => d.primary) || host.displays[0];
+      next ??= primaryDisplay(host);
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
       if (!next) {
@@ -369,6 +394,7 @@ function startViewer() {
       if (fellBackFromRoute) {
         history.replaceState(null, '', displayPath(next.id, location.search));
       }
+      if (windowMissing) showWindowNotOpen(next.name);
       await selectDisplay(next, false, generation);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
@@ -422,12 +448,23 @@ function startViewer() {
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
     save();
-    writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
-    const path = displayPath(display.id, location.search, { keepDisplay: !push });
+    let path;
+    if (display.isWindow) {
+      if (push || !wantedWindow) wantedWindow = windowRef(display);
+      writeStorage('localStorage', 'tailremote.lastWindow', wantedWindow);
+      path = windowPath(wantedWindow, location.search);
+    } else {
+      if (push) {
+        wantedWindow = null;
+        removeStorage('localStorage', 'tailremote.lastWindow');
+      }
+      writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
+      path = displayPath(display.id, location.search, { keepDisplay: !push, window: wantedWindow });
+    }
     if (push) history.pushState(null, '', path);
     else if (location.pathname !== path) history.replaceState(null, '', path);
     document.title =
-      host.displays.length > 1
+      display.isWindow || host.displays.length > 1
         ? host.name + ' · ' + display.name + ' · TailRemote'
         : host.name + ' · TailRemote';
     if (!touchViewer) zoom.setViewMode(prefs.view);
@@ -490,13 +527,16 @@ function startViewer() {
         const status = await api('/api/status');
         if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
         host = status;
-        const next = display ? status.displays.find((d) => d.id === display.id) : null;
+        const wasWindow = Boolean(display?.isWindow);
+        const windows = wasWindow ? await fetchWindows(status) : [];
+        if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
+        const next = display ? [...status.displays, ...windows].find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
         } else {
-          const fallback = status.displays.find((d) => d.primary) || status.displays[0];
+          const fallback = (wasWindow && displayFromParam(status)) || primaryDisplay(status);
           if (fallback) {
-            history.replaceState(null, '', displayPath(fallback.id, location.search));
+            if (wasWindow) showWindowNotOpen(fallback.name);
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
             panels?.closePanel();
@@ -536,6 +576,13 @@ function startViewer() {
     },
     onDisplayChange: createDisplayConfigHandler,
     onSessionReady: applyViewerFps,
+    // The window closed, or its app restarted, while disconnected. Look for it again.
+    onWindowGone: () => {
+      if (performance.now() - lastWindowRetry < 5000) return false;
+      lastWindowRetry = performance.now();
+      load();
+      return true;
+    },
     getInput: () => input,
     getTransfer: () => transfer,
     getOverlay: () => overlay,

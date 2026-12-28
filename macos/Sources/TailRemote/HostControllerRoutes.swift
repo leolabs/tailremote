@@ -71,7 +71,7 @@ extension HostController {
             "stylus": true,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
-            "displays": displays.list(),
+            "displays": displays.list(), "windowCapture": true,
             "codecs": media.supportedCodecs, "localSettings": req.local,
             "update": AppUpdater.shared.remoteStatusPayload(),
             "direct": directStatusPayload(includeToken: req.local),
@@ -143,9 +143,31 @@ extension HostController {
         return (enabled, portValue, rotateToken)
     }
 
+    /// Accepts the IDs from both `displays` in the status and `/api/windows`.
+    private func resolveTarget(_ id: String) -> CaptureTarget? {
+        if PlatformWindows.parseID(id) != nil { return PlatformWindows.resolve(id).map(CaptureTarget.window) }
+        return displays.resolve(id).map(CaptureTarget.display)
+    }
+
+    /// Unknown displays mean the main one, but files meant for a closed window must not land somewhere else.
+    private func dropTarget(_ id: String?) throws -> CaptureTarget {
+        if let id, let target = resolveTarget(id) { return target }
+        if let id, PlatformWindows.parseID(id) != nil {
+            throw PlatformError("This window is no longer open.", status: 404)
+        }
+        return .display(CGMainDisplayID())
+    }
+
+    /// macOS doesn't draw minimized windows, so there would be nothing to stream.
+    private func restoreIfMinimized(_ target: CaptureTarget) async {
+        if case .window(let id) = target {
+            await Task.detached(priority: .userInitiated) { PlatformWindows.restoreAndSettle(id) }.value
+        }
+    }
+
     private struct ParsedOffer {
         let sdp: String
-        let display: CGDirectDisplayID
+        let target: CaptureTarget
         let fps: Int
         let audio: Bool
         let maxBitrateMbps: Int?
@@ -170,8 +192,8 @@ extension HostController {
               let audio = JSONObject.bool(o, "audio") else {
             throw PlatformError("Invalid offer payload.", status: 400)
         }
-        guard let display = displays.resolve(displayID) else {
-            throw PlatformError("This display is unavailable.", status: 404)
+        guard let target = resolveTarget(displayID) else {
+            throw PlatformError("This display or window is unavailable.", status: 404)
         }
         guard Self.supportedFrameRates.contains(fps) else {
             throw PlatformError("Unsupported frame rate.", status: 400)
@@ -196,7 +218,7 @@ extension HostController {
         let rawClientID = try JSONObject.optString(o, "clientId")?.trimmingCharacters(in: .whitespacesAndNewlines)
         let clientID: String? = rawClientID.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
         return ParsedOffer(
-            sdp: sdp, display: display, fps: fps, audio: audio,
+            sdp: sdp, target: target, fps: fps, audio: audio,
             maxBitrateMbps: maxBitrateMbps, showCursor: showCursor,
             codec: codec, preferredCodec: preferredCodec, hdr: hdr, hevcLevel: hevcLevel,
             maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection,
@@ -236,8 +258,9 @@ extension HostController {
                 hostIPs = link.hostIPs
                 viewer = link.viewer
             }
+            await restoreIfMinimized(parsed.target)
             let result = try await media.answer(
-                sdp: parsed.sdp, displayID: parsed.display, fps: parsed.fps,
+                sdp: parsed.sdp, target: parsed.target, fps: parsed.fps,
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hdr: parsed.hdr, hevcLevel: parsed.hevcLevel,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
@@ -272,15 +295,15 @@ extension HostController {
             }
             return ["sdp": answer]
         } else if action == "stream" || action == "display" {
-            let targetDisplay: CGDirectDisplayID?
+            let newTarget: CaptureTarget?
             if action == "display" {
                 guard let requested = try JSONObject.optString(body, "displayId"),
-                      let resolved = displays.resolve(requested) else {
-                    throw PlatformError("Display not found.", status: 404)
+                      let resolved = resolveTarget(requested) else {
+                    throw PlatformError("Display or window not found.", status: 404)
                 }
-                targetDisplay = resolved
+                newTarget = resolved
             } else {
-                targetDisplay = nil
+                newTarget = nil
             }
             let maxBitrateMbps = try JSONObject.optInt(body, "maxBitrateMbps")
             let updateBitrate = try JSONObject.optBool(body, "updateBitrate") == true
@@ -297,9 +320,10 @@ extension HostController {
                 throw PlatformError("Invalid capture size.", status: 400)
             }
             let ok: Bool
-            if let targetDisplay {
-                ok = try await media.switchDisplay(
-                    sessionID: sessionID, displayID: targetDisplay,
+            if let newTarget {
+                await restoreIfMinimized(newTarget)
+                ok = try await media.switchTarget(
+                    sessionID: sessionID, target: newTarget,
                     maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate,
                     fps: fps, showCursor: showCursor
                 )
@@ -311,7 +335,7 @@ extension HostController {
                 )
             }
             guard ok else { throw PlatformError("Session closed.", status: 404) }
-            return updateMaxSize && targetDisplay == nil ? ["maxSizeApplied": true] : [:]
+            return updateMaxSize && newTarget == nil ? ["maxSizeApplied": true] : [:]
         }
         throw PlatformError("Unknown endpoint.", status: 404)
     }
@@ -332,8 +356,8 @@ extension HostController {
         guard let normX = x, let normY = y, normX.isFinite, normY.isFinite else {
             throw PlatformError("Supply finite x and y coordinates.", status: 400)
         }
-        let displayID = displayParam.flatMap { displays.resolve($0) } ?? CGMainDisplayID()
-        let probed = await dropProbe.probe(normX: normX, normY: normY, displayID: displayID)
+        let target = try dropTarget(displayParam)
+        let probed = await dropProbe.probe(normX: normX, normY: normY, target: target)
         if probed.kind == "folder", let folderPath = probed.path {
             transfer.registerProbedFolder(folderPath)
         }
@@ -357,16 +381,21 @@ extension HostController {
            let normY = JSONObject.double(payload, "y"),
            normX.isFinite, normY.isFinite {
             let resolved = try transfer.resolveClipboardFiles(files)
-            let displayID = (payload["display"] as? String).flatMap { displays.resolve($0) } ?? CGMainDisplayID()
+            let target = try dropTarget(payload["display"] as? String)
+            let point = DropTargetProbe.screenPoint(normX: normX, normY: normY, target: target)
+            guard await DropTargetProbe.bringForward(target, at: point) else {
+                transfer.writeClipboardFiles(resolved)
+                return ["pasted": false, "dropped": false]
+            }
             let result = await nativeFileDrag.performDropWithFallback(
                 urls: resolved.map(\.url),
                 at: normX,
                 normY: normY,
-                displayID: displayID
+                target: target
             ) { [weak self] in
                 guard let self else { return false }
                 self.transfer.writeClipboardFiles(resolved)
-                return await self.pasteAtAction(normX, normY, displayID)
+                return await self.pasteAtAction(normX, normY, target)
             }
             if result.pending {
                 return ["pasted": false, "dropped": false, "pending": true]

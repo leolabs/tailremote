@@ -217,7 +217,7 @@ final class MediaEngine {
         return .forbidden
     }
 
-    func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
+    func answer(sdp: String, target: CaptureTarget, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
                 preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
         let id = UUID().uuidString
         let transport = try backend.makeSession()
@@ -230,7 +230,7 @@ final class MediaEngine {
         let session = ActiveSession(
             transport: transport,
             capture: capture,
-            displayID: displayID,
+            target: target,
             viewer: viewer,
             direct: direct,
             ownerClientIP: ownerClientIP,
@@ -267,7 +267,7 @@ final class MediaEngine {
                 maxBitrateMbps: maxBitrateMbps,
                 codec: codec,
                 preferredCodec: preferredCodec,
-                hdr: hdr && MediaColor.supportsHDR(displayID),
+                hdr: hdr && target.supportsHDR,
                 hevcLevel: hevcLevel,
                 audio: audio,
                 hostIPs: hostIPs,
@@ -275,7 +275,7 @@ final class MediaEngine {
                 fixedBenchmarkBitrateBps: fixedRateBps
             )
             let result = try await transport.negotiateOffer(options) { limits in
-                session.startPreparing(displayID: displayID, fps: fps, limits: limits, maxSize: maxCaptureSize, showCursor: showCursor)
+                session.startPreparing(target: target, fps: fps, limits: limits, maxSize: maxCaptureSize, showCursor: showCursor)
             }
             guard sessions[id] != nil else { throw MediaError("Session closed.") }
             if let clientID, !clientID.isEmpty {
@@ -306,7 +306,7 @@ final class MediaEngine {
         return session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps)
     }
 
-    func switchDisplay(sessionID: String, displayID: CGDirectDisplayID, maxBitrateMbps: Int?, updateBitrate: Bool,
+    func switchTarget(sessionID: String, target: CaptureTarget, maxBitrateMbps: Int?, updateBitrate: Bool,
                        fps: Int?, showCursor: Bool? = nil) async throws -> Bool {
         guard let session = sessions[sessionID] else { return false }
         return try await session.serializedSwitch { [weak self] in
@@ -314,21 +314,21 @@ final class MediaEngine {
             try await session.waitUntilPrepared()
             guard self.sessions[sessionID] === session else { return false }
             if session.capture.stream == nil {
-                try await session.startMissingStream(displayID: displayID, fps: fps, showCursor: showCursor)
+                try await session.startMissingStream(target: target, fps: fps, showCursor: showCursor)
             } else {
-                try await session.capture.switchDisplay(to: displayID, fps: fps, showCursor: showCursor)
+                try await session.capture.switchTarget(to: target, fps: fps, showCursor: showCursor)
             }
             guard self.sessions[sessionID] === session else { return false }
             guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
                 return false
             }
-            session.setDisplay(displayID)
+            session.setTarget(target)
             return true
         }
     }
 
     func refreshDisplayGeometry(displayID: CGDirectDisplayID) async {
-        for (id, session) in Array(sessions) where session.displayID == displayID {
+        for (id, session) in Array(sessions) where session.target == .display(displayID) {
             _ = try? await session.serializedSwitch { [weak self] in
                 guard let self, self.sessions[id] === session else { return }
                 try await session.waitUntilPrepared()
@@ -402,12 +402,14 @@ final class MediaEngine {
 
 @MainActor
 private final class ActiveSession {
+    /// Makes the viewer look up its display or window again.
+    private static let sourceChanged = "display-configuration-changed"
     private static let pictureReady = "video-ready".data(using: .utf8)!
     private static let requestKeyframe = "request-keyframe".data(using: .utf8)!
 
     let transport: TailRTCSession
     let capture: MediaCapture
-    private(set) var displayID: CGDirectDisplayID
+    private(set) var target: CaptureTarget
     let viewer: TSAccess.Node?
     let direct: Bool
     let ownerClientIP: String?
@@ -426,21 +428,95 @@ private final class ActiveSession {
     private var lastSwitchTask: Task<Void, Never>?
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String = "default"
+    private var windowTracker: WindowTracker?
+    /// The streamed window closed, and the viewer hasn't switched to something else yet.
+    private var sourceLost = false
 
-    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, clientID: String? = nil) {
+    init(transport: TailRTCSession, capture: MediaCapture, target: CaptureTarget, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, clientID: String? = nil) {
         self.transport = transport
         self.capture = capture
-        self.displayID = displayID
+        self.target = target
         self.viewer = viewer
         self.direct = direct
         self.ownerClientIP = ownerClientIP
         self.clientID = clientID
-        self.controls = PlatformInputSession(display: displayID)
+        switch target {
+        case .display(let id):
+            controls = PlatformInputSession(display: id)
+        case .window(let id):
+            controls = PlatformInputSession(display: PlatformWindows.display(for: target.bounds))
+            followWindow(id)
+        }
     }
 
-    func setDisplay(_ newDisplayID: CGDirectDisplayID) {
-        displayID = newDisplayID
-        controls.setDisplay(newDisplayID)
+    func setTarget(_ newTarget: CaptureTarget) {
+        let changed = newTarget != target
+        target = newTarget
+        sourceLost = false
+        switch newTarget {
+        case .display(let id):
+            windowTracker?.stop()
+            windowTracker = nil
+            controls.setDisplay(id)
+        case .window(let id):
+            if changed || windowTracker == nil { followWindow(id) }
+        }
+    }
+
+    private func followWindow(_ id: CGWindowID) {
+        windowTracker?.stop()
+        let controls = self.controls
+        controls.setWindow(bounds: target.bounds, gate: WindowInputGate(id: id).allow)
+        let tracker = WindowTracker(id: id, onBounds: { [weak controls] bounds in
+            controls?.updateWindowBounds(bounds)
+        }, onResize: { [weak self] in
+            Task { @MainActor [weak self] in await self?.windowResized(id) }
+        }, onClose: { [weak self] in
+            Task { @MainActor [weak self] in await self?.loseWindow(id) }
+        })
+        capture.onLayoutChange = { [weak tracker] in tracker?.setLayout($0) }
+        windowTracker = tracker
+        tracker.start()
+    }
+
+    private func windowResized(_ id: CGWindowID) async {
+        _ = try? await serializedSwitch { [weak self] in
+            guard let self, !self.closed, self.target == .window(id), !self.sourceLost else { return }
+            try await self.waitUntilPrepared()
+            guard !self.closed, self.target == .window(id) else { return }
+            try await self.capture.refreshGeometry()
+            self.capture.requestKeyframe()
+            self.sendMessage(Self.sourceChanged)
+        }
+    }
+
+    /// Stops capturing and lets the viewer pick something else, but keeps the connection.
+    private func loseWindow(_ id: CGWindowID) async {
+        _ = try? await serializedSwitch { [weak self] in
+            guard let self, !self.closed, self.target == .window(id), !self.sourceLost else { return }
+            _ = try? await self.waitUntilPrepared()
+            guard !self.closed else { return }
+            await self.dropLostWindow()
+        }
+    }
+
+    private func dropLostWindow() async {
+        sourceLost = true
+        windowTracker?.stop()
+        windowTracker = nil
+        if let stream = capture.detachStream() {
+            if captureStarted {
+                captureStarted = false
+                try? await stream.stopCapture()
+            }
+            capture.removeOutput(from: stream)
+        }
+        if connected { sendMessage(Self.sourceChanged) }
+    }
+
+    private var windowIsGone: Bool {
+        if case .window(let id) = target { return !PlatformWindows.isOpen(id) }
+        return false
     }
 
     func serializedSwitch<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
@@ -455,11 +531,11 @@ private final class ActiveSession {
         return try await task.value
     }
 
-    func startPreparing(displayID: CGDirectDisplayID, fps: Int, limits: CaptureLimits, maxSize: (width: Int, height: Int)? = nil, showCursor: Bool) {
+    func startPreparing(target: CaptureTarget, fps: Int, limits: CaptureLimits, maxSize: (width: Int, height: Int)? = nil, showCursor: Bool) {
         prepareTask = Task { @MainActor [weak self] in
             guard let self, !self.closed else { throw MediaError("Session closed.") }
             do {
-                try await self.capture.prepare(displayID: displayID, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
+                try await self.capture.prepare(target: target, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
                 guard !self.closed, let stream = self.capture.stream else {
                     if let orphan = self.capture.detachStream() {
                         self.capture.removeOutput(from: orphan)
@@ -498,23 +574,23 @@ private final class ActiveSession {
         _ = try? await serializedSwitch { [weak self] in
             guard let self, !self.closed, self.prepareTask != nil else { return }
             try await self.waitUntilPrepared()
-            guard !self.closed else { return }
+            guard !self.closed, !self.sourceLost else { return }
             try await self.recreateCaptureStream()
         }
     }
 
-    func startMissingStream(displayID: CGDirectDisplayID, fps: Int?, showCursor: Bool?) async throws {
+    func startMissingStream(target: CaptureTarget, fps: Int?, showCursor: Bool?) async throws {
         guard !closed else { throw MediaError("Session closed.") }
         if fps != nil || showCursor != nil {
             try await capture.update(fps: fps, showCursor: showCursor)
         }
         capture.resetFrameStateForRestart()
-        try await createAndStartStream(displayID: displayID)
+        try await createAndStartStream(target: target)
     }
 
-    private func createAndStartStream(displayID: CGDirectDisplayID) async throws {
+    private func createAndStartStream(target: CaptureTarget) async throws {
         do {
-            try await capture.reprepare(displayID: displayID)
+            try await capture.reprepare(target: target)
             guard !closed, let newStream = capture.stream else {
                 if let orphan = capture.detachStream() {
                     capture.removeOutput(from: orphan)
@@ -555,8 +631,9 @@ private final class ActiveSession {
                 try? await Task.sleep(for: .milliseconds(delayMs))
             }
             guard !closed else { return }
+            if windowIsGone { return await dropLostWindow() }
             do {
-                try await createAndStartStream(displayID: displayID)
+                try await createAndStartStream(target: target)
                 return
             } catch {
                 lastError = error
@@ -587,6 +664,7 @@ private final class ActiveSession {
             guard let self, !self.closed, !self.connected else { return }
             self.connected = true
             self.startCursorPolling()
+            if self.sourceLost { self.sendMessage(Self.sourceChanged) }
             if self.captureStarted {
                 self.capture.requestKeyframe()
                 self.didStart?()
@@ -630,6 +708,8 @@ private final class ActiveSession {
         prepareTask = nil
         cursorTask?.cancel()
         cursorTask = nil
+        windowTracker?.stop()
+        windowTracker = nil
         capture.stop()
         transport.close()
         let stream = capture.detachStream()

@@ -75,7 +75,11 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var showCursor = false
     private var queueColor: MediaColor = .standard
     private var queueColorTransition = false
-    private(set) var displayID: CGDirectDisplayID = 0
+    private var target: CaptureTarget?
+    /// Reports where the content sits in the frame while a window is captured. Called on the capture queue.
+    var onLayoutChange: ((CaptureLayout) -> Void)?
+    private var queueReportsLayout = false
+    private var queueLayout: CaptureLayout?
     #if !TAILREMOTE_RELEASE_APP
     var trace: FrameTrace?
     #endif
@@ -302,7 +306,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     @MainActor
-    func prepare(displayID: CGDirectDisplayID, fps: Int, limits: CaptureLimits,
+    func prepare(target: CaptureTarget, fps: Int, limits: CaptureLimits,
                  maxSize: (width: Int, height: Int)? = nil, showCursor: Bool = false) async throws {
         let generation = transport.advanceVideoEncoderGeneration()
         self.fps = fps
@@ -310,17 +314,19 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.limits = limits
         self.maxSize = maxSize
         self.showCursor = showCursor
-        self.displayID = displayID
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        self.target = target
+        let source = try await source(for: target)
         try Task.checkCancellation()
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-            throw MediaError("The selected display is no longer available.")
+        guard let source else {
+            throw MediaError("The selected display or window is no longer available.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
-        let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
-        let color = MediaColor.capture(displayID: displayID, hdr: transport.hdrNegotiated)
+        let color = source.color
         let config = SCStreamConfiguration()
-        nativePixelSize = (pixelWidth, pixelHeight)
+        if #available(macOS 14.0, *) {
+            config.ignoreShadowsSingleWindow = true
+            config.ignoreGlobalClipSingleWindow = true
+        }
+        nativePixelSize = source.pixelSize
         applyFittedSize(to: config)
         color.apply(to: config)
         config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
@@ -331,9 +337,10 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         DispatchQueue.global(qos: .userInteractive).async {
             transport.prepareVideoEncoder(width: width, height: height, color: color, generation: generation)
         }
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        let stream = SCStream(filter: source.filter, configuration: config, delegate: self)
         let streamID = ObjectIdentifier(stream)
         activateStream(streamID, color: color)
+        setReportsLayout(for: target)
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         } catch {
@@ -350,9 +357,9 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     @MainActor
-    func reprepare(displayID: CGDirectDisplayID) async throws {
+    func reprepare(target: CaptureTarget) async throws {
         guard let limits else { throw MediaError("Capture stream is not configured.") }
-        try await prepare(displayID: displayID, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
+        try await prepare(target: target, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
     }
 
     private static func minimumFrameInterval(for fps: Int) -> CMTime {
@@ -398,7 +405,45 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.height = height
     }
 
-    private static func pixelSize(for display: SCDisplay, filter: SCContentFilter, displayID: CGDirectDisplayID) -> (Int, Int) {
+    private struct Source {
+        let filter: SCContentFilter
+        let pixelSize: (width: Int, height: Int)
+        let color: MediaColor
+    }
+
+    /// Returns nil when the display or window no longer exists.
+    @MainActor
+    private func source(for target: CaptureTarget) async throws -> Source? {
+        let onScreenOnly: Bool
+        if case .display = target { onScreenOnly = true } else { onScreenOnly = false }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
+        switch target {
+        case .display(let id):
+            guard let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            return Source(filter: filter, pixelSize: Self.pixelSize(for: display, filter: filter, displayID: id),
+                          color: MediaColor.capture(displayID: id, hdr: transport.hdrNegotiated))
+        case .window(let id):
+            guard let window = content.windows.first(where: { $0.windowID == id }) else { return nil }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let size: CGSize, scale: CGFloat
+            if #available(macOS 14.0, *) {
+                size = filter.contentRect.size
+                scale = CGFloat(filter.pointPixelScale)
+            } else {
+                size = window.frame.size
+                scale = PlatformWindows.scale(for: window.frame)
+            }
+            return Source(filter: filter, pixelSize: Self.evenPixelSize(size.width * scale, size.height * scale),
+                          color: MediaColor.capture(displayID: PlatformWindows.display(for: window.frame), hdr: false))
+        }
+    }
+
+    private static func evenPixelSize(_ width: CGFloat, _ height: CGFloat) -> (width: Int, height: Int) {
+        (max(2, Int(width.rounded()) / 2 * 2), max(2, Int(height.rounded()) / 2 * 2))
+    }
+
+    private static func pixelSize(for display: SCDisplay, filter: SCContentFilter, displayID: CGDirectDisplayID) -> (width: Int, height: Int) {
         let width: CGFloat
         let height: CGFloat
         if #available(macOS 14.0, *) {
@@ -411,29 +456,27 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             width = CGFloat(display.width)
             height = CGFloat(display.height)
         }
-        return (max(2, Int(width.rounded()) / 2 * 2), max(2, Int(height.rounded()) / 2 * 2))
+        return evenPixelSize(width, height)
     }
 
     @MainActor
     func refreshGeometry() async throws {
-        guard let stream, let config, displayID != 0 else { return }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let stream, let config, let target else { return }
+        let source = try await source(for: target)
         try Task.checkCancellation()
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
-        let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
-        let color = MediaColor.capture(displayID: displayID, hdr: transport.hdrNegotiated)
+        guard let source else { return }
+        let color = source.color
         let previousColor = MediaColor(configuration: config)
         let gamutChanged = color != previousColor
         transport.advanceVideoEncoderGeneration()
-        nativePixelSize = (pixelWidth, pixelHeight)
+        nativePixelSize = source.pixelSize
         applyFittedSize(to: config)
         color.apply(to: config)
         if gamutChanged {
             setColorTransition(true)
         }
         do {
-            try await stream.updateContentFilter(filter)
+            try await stream.updateContentFilter(source.filter)
             try await stream.updateConfiguration(config)
             if gamutChanged {
                 applyDisplayState(color: color, fps: self.fps)
@@ -445,6 +488,26 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             throw error
         }
+    }
+
+    private func setReportsLayout(for target: CaptureTarget) {
+        queue.async {
+            if case .window = target { self.queueReportsLayout = true } else { self.queueReportsLayout = false }
+            self.queueLayout = nil
+        }
+    }
+
+    private func reportLayoutLocked(_ attachments: CFDictionary, image: CVPixelBuffer) {
+        let info = attachments as NSDictionary
+        guard let rectValue = info[SCStreamFrameInfo.contentRect.rawValue] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: rectValue), !rect.isEmpty,
+              let contentScale = info[SCStreamFrameInfo.contentScale.rawValue] as? Double, contentScale > 0,
+              let scale = info[SCStreamFrameInfo.scaleFactor.rawValue] as? Double, scale > 0 else { return }
+        let layout = CaptureLayout(contentRect: rect, contentScale: contentScale, surfaceSize: CGSize(
+            width: Double(CVPixelBufferGetWidth(image)) / scale, height: Double(CVPixelBufferGetHeight(image)) / scale))
+        guard layout != queueLayout else { return }
+        queueLayout = layout
+        onLayoutChange?(layout)
     }
 
     private func setColorTransition(_ active: Bool) {
@@ -473,24 +536,21 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     @MainActor
-    func switchDisplay(to newDisplayID: CGDirectDisplayID, fps: Int? = nil, showCursor: Bool? = nil) async throws {
+    func switchTarget(to newTarget: CaptureTarget, fps: Int? = nil, showCursor: Bool? = nil) async throws {
         guard let stream, let config else { throw MediaError("Capture stream is not active.") }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == newDisplayID }) else {
-            throw MediaError("Display not found.")
+        guard let source = try await source(for: newTarget) else {
+            throw MediaError("Display or window not found.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
-        let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: newDisplayID)
-        let color = MediaColor.capture(displayID: newDisplayID, hdr: transport.hdrNegotiated)
-        let prevDisplayID = self.displayID
+        let color = source.color
+        let prevTarget = self.target
         let prevNativeSize = self.nativePixelSize
         let prevFps = self.fps
         let prevShowsCursor = config.showsCursor
         let previousColor = MediaColor(configuration: config)
         let gamutChanged = color != previousColor
         transport.advanceVideoEncoderGeneration()
-        self.displayID = newDisplayID
-        self.nativePixelSize = (pixelWidth, pixelHeight)
+        self.target = newTarget
+        self.nativePixelSize = source.pixelSize
         if let fps {
             self.fps = fps
             config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
@@ -509,9 +569,10 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             try await stream.updateConfiguration(config)
             configUpdated = true
             applyDisplayState(color: color, fps: self.fps)
-            try await stream.updateContentFilter(filter)
+            try await stream.updateContentFilter(source.filter)
+            setReportsLayout(for: newTarget)
         } catch {
-            self.displayID = prevDisplayID
+            self.target = prevTarget
             self.nativePixelSize = prevNativeSize
             self.fps = prevFps
             self.showCursor = prevShowsCursor
@@ -633,6 +694,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 return
             }
             queueColor.tag(image)
+            if queueReportsLayout { reportLayoutLocked(dict, image: image) }
             if awaitingFirstPicture { firstPictureBuffer = image }
             handleCapturedFrameLocked(image, timestampNs: stamp.value, forceKeyFrame: false)
         case .idle:

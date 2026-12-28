@@ -1,6 +1,7 @@
 import { api, setEmbedToken } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
+import { windowPath, windowRef } from './url-params.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 
 export { formatNetworkPath };
@@ -73,6 +74,7 @@ export function installPanels({
   let disposeModes = () => {};
   let syncDataSaverUi = null;
   let syncOpenDisplayPanel = null;
+  let knownWindows = [];
   let creatingVirtualDisplay = false;
 
   let update = null;
@@ -195,6 +197,45 @@ export function installPanels({
     }
   });
 
+  function renderWindowList(box, windows) {
+    box.hidden = !windows.length;
+    if (!windows.length) return;
+    const list = el('div', null, 'windowList');
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', t('panel.windows'));
+    for (const w of windows) {
+      const isCurrent = w.id === getDisplay()?.id;
+      const row = el('div', null, 'displayRow' + (isCurrent ? ' active' : ''));
+      const main = el('button', null, 'displayRowMain');
+      main.type = 'button';
+      main.disabled = isCurrent;
+      main.title = w.name;
+      if (isCurrent) main.setAttribute('aria-current', 'true');
+      const info = el('span', null, 'rowInfo');
+      const size = `${w.width} × ${w.height}`;
+      info.append(el('span', w.name, 'rowTitle'), el('span', w.name === w.app ? size : `${w.app} · ${size}`, 'rowMeta'));
+      main.append(info);
+      main.onclick = () => {
+        closePanel();
+        selectDisplay(w, true);
+      };
+      const actions = el('div', null, 'displayRowActions');
+      const link = el('a', null, 'rowIconBtn');
+      link.href = windowPath(windowRef(w), '');
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.title = t('panel.openNewTab');
+      link.setAttribute('aria-label', t('panel.openNamedNewTab', { name: w.name }));
+      link.append(rowIconSvg('M5.5 4.5h6v6M11.5 4.5l-7 7'));
+      actions.append(link);
+      row.append(main, actions);
+      list.append(row);
+    }
+    const scrollTop = box.querySelector('.windowList')?.scrollTop ?? 0;
+    box.replaceChildren(el('div', t('panel.windows'), 'windowHeading'), list);
+    list.scrollTop = scrollTop;
+  }
+
   async function openDisplayPanel(trigger = $('displayButton')) {
     if (!openPanel(t('toolbar.display'), trigger, 'display')) return;
     const listBox = el('div', null, 'displaySection');
@@ -315,9 +356,21 @@ export function installPanels({
 
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
+    const windowBox = el('div', null, 'windowSection');
+    windowBox.hidden = true;
+    content.append(windowBox);
+    if (hostSnapshot.windowCapture) {
+      renderWindowList(windowBox, knownWindows);
+      api('/api/windows').then((windows) => {
+        if (!Array.isArray(windows)) return;
+        knownWindows = windows;
+        if (windowBox.isConnected) renderWindowList(windowBox, windows);
+      }).catch(() => {});
+    }
 
     const showModes =
       hostSnapshot.displayModes !== false &&
+      !getDisplay()?.isWindow &&
       (hostSnapshot.platform !== 'linux' || Boolean(getDisplay()?.isVirtual));
     let modeHost = null;
     const geometryChanged = (a, b) =>

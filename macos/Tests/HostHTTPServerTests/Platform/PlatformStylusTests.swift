@@ -342,7 +342,7 @@ final class PlatformStylusTests: XCTestCase {
             stylusTimeoutNs: 0
         ) { localPosted.append($0) }
         session.isSecureEventInputEnabled = { secureEnabled }
-        session.forwardPrivilegedInput = { sid, disp, payload, willSend in
+        session.forwardPrivilegedInput = { sid, disp, _, payload, willSend in
             guard daemonAvailable else { return false }
             willSend?()
             daemonForwarded.append((sid, disp, payload))

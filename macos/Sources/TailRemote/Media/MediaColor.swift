@@ -70,3 +70,11 @@ enum MediaColor: Equatable {
         CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, matrix, .shouldPropagate)
     }
 }
+
+extension CaptureTarget {
+    /// Windows are always streamed in SDR.
+    @MainActor var supportsHDR: Bool {
+        if case .display(let id) = self { return MediaColor.supportsHDR(id) }
+        return false
+    }
+}

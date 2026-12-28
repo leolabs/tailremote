@@ -31,6 +31,7 @@ export function initSession({
   scheduleHide,
   onFirstFrame,
   onDisplayChange,
+  onWindowGone,
   onSessionReady,
   getInput,
   getTransfer,
@@ -571,23 +572,30 @@ export function initSession({
         pixelWidth: Math.max(2, Math.floor(Math.round(display.pixelWidth) / 2) * 2),
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
+      // The codec level can't change later. Leave room for the window to grow, and for switching to a display.
+      const offerGeometry = display.isWindow
+        ? (host.displays || []).reduce((max, d) => (
+          d.pixelWidth * d.pixelHeight > max.pixelWidth * max.pixelHeight
+            ? { pixelWidth: d.pixelWidth, pixelHeight: d.pixelHeight } : max
+        ), streamGeometry)
+        : streamGeometry;
       const requestFps = prefs.fps;
       const offerFps = getOfferFps();
       let autoHEVC = !preferHdr && effectiveCodec === 'auto' &&
-        await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, requestFps);
+        await supportsEfficientHEVC(host.codecs, localCodecs, offerGeometry, requestFps);
       const preferred = codecName(preferHdr ? 'H265' : (effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec));
       if (localCodecs.length && transceiver.setCodecPreferences) {
         transceiver.setCodecPreferences(sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, offerFps, effectiveCodec, preferHdr, requestFps);
+      const offerMeta = await setViewerOffer(pc, offerGeometry, offerFps, effectiveCodec, preferHdr, requestFps);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       session.preferHdr = Boolean(offerMeta.hdr);
       if (preferHdr && !session.preferHdr) {
         main10 = false;
         autoHEVC = effectiveCodec === 'auto' &&
-          await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, requestFps);
+          await supportsEfficientHEVC(host.codecs, localCodecs, offerGeometry, requestFps);
         if (generation !== version) return;
       }
       const request = {
@@ -630,6 +638,7 @@ export function initSession({
       retire(current);
       current = null;
       resetRemoteCursor();
+      if (error.status === 404 && display.isWindow && onWindowGone?.()) return;
       if (error.status === 401 || error.authRequired) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);

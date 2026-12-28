@@ -107,6 +107,10 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private let sessionID = UUID().uuidString
     private var display: CGDirectDisplayID
     private var bounds: CGRect
+    /// Set while a window is streamed. Checks that input reaches that window, and is nil for displays.
+    private var windowGate: ((CGPoint?, Bool) -> Bool)?
+    private var isWindow = false
+    private var penBlocked = false
     private var keysDown: [CGKeyCode] = []
     private var buttonsDown: [Int64] = []
     private var pinchLocation: CGPoint?
@@ -124,8 +128,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private let stylus: PlatformStylusState
     let postEvent: (CGEvent) -> Void
     var isSecureEventInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
-    var forwardPrivilegedInput: (String, CGDirectDisplayID, Data, (() -> Void)?) -> Bool = {
-        PrivilegedInputClient.shared.forward(sessionID: $0, display: $1, data: $2, willSend: $3)
+    var forwardPrivilegedInput: (String, CGDirectDisplayID, CGRect?, Data, (() -> Void)?) -> Bool = {
+        PrivilegedInputClient.shared.forward(sessionID: $0, display: $1, bounds: $2, data: $3, willSend: $4)
     }
     var releasePrivilegedInput: (String) -> Void = {
         PrivilegedInputClient.shared.release(sessionID: $0)
@@ -155,6 +159,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
 
     @objc private func updateBounds(_ notification: Notification) {
         Self.queue.async { [self] in
+            guard !isWindow else { return }
             textFocus.cancel()
             bounds = CGDisplayBounds(display)
         }
@@ -162,11 +167,74 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
 
     func setDisplay(_ newDisplay: CGDirectDisplayID) {
         Self.queue.async { [self] in
-            guard !stopped, newDisplay != display else { return }
+            guard !stopped, newDisplay != display || isWindow else { return }
             textFocus.cancel()
             releaseHeldOnQueue()
             display = newDisplay
             bounds = CGDisplayBounds(newDisplay)
+            isWindow = false
+            windowGate = nil
+        }
+    }
+
+    /// Maps input to a window instead of a display. `gate` returns false for input that must not be sent.
+    func setWindow(bounds newBounds: CGRect, gate: ((CGPoint?, Bool) -> Bool)? = nil) {
+        Self.queue.async { [self] in
+            guard !stopped else { return }
+            textFocus.cancel()
+            releaseHeldOnQueue()
+            isWindow = true
+            penBlocked = false
+            windowGate = gate
+            bounds = newBounds
+            display = PlatformWindows.display(for: newBounds)
+        }
+    }
+
+    /// Switches to window bounds only when needed, so that held buttons survive while the window moves.
+    func useWindowBounds(_ newBounds: CGRect) {
+        if Self.perform({ isWindow }) { updateWindowBounds(newBounds) } else { setWindow(bounds: newBounds) }
+    }
+
+    func updateWindowBounds(_ newBounds: CGRect) {
+        Self.queue.async { [self] in
+            guard !stopped, isWindow, newBounds != bounds else { return }
+            bounds = newBounds
+            display = PlatformWindows.display(for: newBounds)
+        }
+    }
+
+    /// Runs before anything that would land in another app if the streamed window is covered.
+    private func windowAccepts(_ frame: BinaryInputFrame) -> Bool {
+        guard let windowGate else { return true }
+        func check(_ x: UInt16, _ y: UInt16, reuseRecent: Bool = false) -> Bool {
+            guard let point = point(normalizedX: Double(x) / 65535, normalizedY: Double(y) / 65535) else { return false }
+            return windowGate(point, reuseRecent)
+        }
+        switch frame {
+        case .mouseButton(let down, _, let button, let x, let y, _):
+            if down { return check(x, y) }
+            // Always let go of a button that was pressed, but don't release one whose press was dropped.
+            return Self.cgButtonNumber(for: Int(button)).map(buttonsDown.contains) ?? false || forwardedToDaemon
+        case .wheel(_, _, let hasCoords, let x, let y, _, _):
+            if hasCoords { return check(x, y, reuseRecent: true) }
+            guard let point = lastPointerLocation ?? CGEvent(source: nil)?.location else { return false }
+            return windowGate(point, true)
+        case .magnify(let phase, let hasPos, let x, let y, _):
+            guard phase == 0 else { return true }
+            if hasPos { return check(x, y) }
+            guard let point = lastPointerLocation else { return false }
+            return windowGate(point, false)
+        case .key(let down, _, _, _):
+            return !down || windowGate(nil, true)
+        case .text:
+            return windowGate(nil, true)
+        case .pen(let pen):
+            if pen.phase == .down { penBlocked = !check(pen.x, pen.y) }
+            if pen.phase == .hover { penBlocked = false }
+            return !penBlocked
+        case .mouseMove:
+            return true
         }
     }
 
@@ -221,12 +289,13 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         Self.perform {
             guard !stopped else { return }
             let frame = BinaryInputFrame.decode(bytes)
+            if let frame, !windowAccepts(frame) { return }
             if let frame, case .key(_, _, _, "HangulMode") = frame {
                 handleBinary(frame)
                 return
             }
             if isSecureEventInputEnabled(),
-               forwardPrivilegedInput(sessionID, display, Data(bytes), {
+               forwardPrivilegedInput(sessionID, display, isWindow ? bounds : nil, Data(bytes), {
                    self.stylus.leaveProximity(
                        fallbackLocation: self.lastPointerLocation,
                        modifierFlags: self.activeModifierFlags(),

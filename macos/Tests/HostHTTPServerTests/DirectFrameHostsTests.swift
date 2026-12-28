@@ -159,6 +159,12 @@ final class DirectFrameHostsTests: XCTestCase {
         XCTAssertEqual(try get("/api/status", on: port, headers: ["X-TailRemote-Token": token]).status, 429)
     }
 
+    func testWindowTitlesNeedTheAccessCode() async throws {
+        let port = try unusedPort()
+        try await server.configureDirect(DirectNetworkConfig(enabled: true, port: port, token: token))
+        XCTAssertEqual(try get("/api/windows", on: port).status, 401)
+    }
+
     func testShortLinkKeepsViewerOptions() async throws {
         let port = try unusedPort()
         let query = "?hideui=true&display=2&token=\(token)&x=a%0D%0ASet-Cookie:b%26c%23d"

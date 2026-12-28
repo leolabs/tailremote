@@ -85,6 +85,7 @@ Add these to the viewer's address to set how it starts, for example in a bookmar
 | Parameter | Effect |
 | :--- | :--- |
 | `display=2` | Starts on the second display, counting as in the toolbar. |
+| `window=Safari` / `window=Safari:Inbox` | Streams a single window instead of a display, by app name or bundle ID and, optionally, window title. If no title matches, the app's front window is used. If the app has no open window, a display is shown (`display` picks which). macOS hosts only. |
 | `audio=true` / `audio=false` | Starts with sound on or off. Browsers may keep sound muted until the first click or tap. |
 | `mouse=true` / `mouse=false` | On touch devices, shows or hides the on-screen mouse buttons. Dragging moves the cursor either way. |
 | `touch=direct` / `touch=mouse` | On touch devices, taps click where you touch, or dragging moves the cursor. |
@@ -92,6 +93,8 @@ Add these to the viewer's address to set how it starts, for example in a bookmar
 | `datasaver=true` / `datasaver=false` | Starts with Data Saver on or off. |
 | `hideui=true` | Hides all controls. Sign-in prompts, errors and messages still appear. |
 | `codec=h264` / `codec=h265` | Prefers one video codec. |
+
+You can also pick a window under **Display** in the toolbar, which puts it in the address for bookmarking. Watching a window leaves the host's desktop alone; clicking, scrolling or typing brings that window to the front. The lock screen isn't part of any window, so switch to a display to unlock the host.
 
 ```html
 <iframe src="http://192.168.1.78:7444/t/YOURCODE?hideui=true&display=2" allow="autoplay; fullscreen"></iframe>

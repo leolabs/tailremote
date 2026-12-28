@@ -119,7 +119,7 @@ final class PrivilegedInputDaemonTests: XCTestCase {
                     )
                 },
                 onRelease: { _ in },
-                onDispatch: { _, _, payload in
+                onDispatch: { _, _, _, payload in
                     stateLock.withLock {
                         dispatchedPayloads.append(payload)
                     }
@@ -194,7 +194,7 @@ final class PrivilegedInputDaemonTests: XCTestCase {
                     )
                 },
                 onRelease: { _ in },
-                onDispatch: { _, _, _ in
+                onDispatch: { _, _, _, _ in
                     stateLock.withLock {
                         dispatchedCount += 1
                     }
@@ -483,7 +483,7 @@ final class PrivilegedInputDaemonTests: XCTestCase {
                 registry: registry,
                 isAuthorized: { _ in true },
                 onRelease: { _ in },
-                onDispatch: { _, _, _ in
+                onDispatch: { _, _, _, _ in
                     keyDownDispatched.fulfill()
                 },
                 onReleaseAll: {
@@ -551,7 +551,7 @@ final class PrivilegedInputDaemonTests: XCTestCase {
                 peerUID: getuid(),
                 isAuthorized: { _ in true },
                 onRelease: { _ in },
-                onDispatch: { _, _, data in
+                onDispatch: { _, _, _, data in
                     receivedData = data
                     dispatched.fulfill()
                 },

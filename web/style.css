@@ -1577,6 +1577,11 @@ dialog select:hover {
   border-color: rgba(255, 255, 255, 0.22);
 }
 .displaySection { display: flex; flex-direction: column; gap: 2px; }
+.windowHeading { margin: 12px 0 4px; padding: 0 10px; font-size: 11.5px; color: var(--faint); }
+.windowList { display: flex; flex-direction: column; gap: 2px; max-height: min(264px, 40vh); overflow-y: auto; overscroll-behavior: contain; }
+.windowList .displayRow { flex: none; }
+.windowList .rowInfo { max-width: 100%; }
+#displayButton .btnLabel { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panelDivider {
   height: 1px;
   background: var(--line);

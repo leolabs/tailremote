@@ -207,6 +207,79 @@ def _check_stream_options(viewer: _Viewer) -> None:
     _check(viewer.js("window.__offers[0].displayID") == "param-1", "an out-of-range display was not ignored")
 
 
+_WINDOWS = """(() => {
+  const base = { isWindow: true, app: 'Safari', bundleID: 'com.apple.Safari', width: 800, height: 600,
+    pixelWidth: 1600, pixelHeight: 1200, refreshRate: 60 };
+  const win = (id, title, more = {}) => ({ ...base, id, title, name: title || base.app, ...more });
+  const saved = sessionStorage.getItem('windows');
+  window.__windows = saved ? JSON.parse(saved) : [win('window-9', 'News'), win('window-7', 'Inbox: Zürich & co')];
+  window.__setWindows = (list) => { window.__windows = list; sessionStorage.setItem('windows', JSON.stringify(list)); };
+  window.__win = win;
+  window.__windowRequests = 0;
+  const next = window.fetch;
+  window.fetch = (input, init) => {
+    if (input !== '/api/windows') return next(input, init);
+    window.__windowRequests++;
+    return Promise.resolve(new Response(JSON.stringify(window.__windows), { headers: { 'Content-Type': 'application/json' } }));
+  };
+})()"""
+
+
+def _check_windows(viewer: _Viewer) -> None:
+    offer = "window.__offers.at(-1).displayID"
+    param = "new URLSearchParams(location.search).get('window')"
+    toast = "document.body.innerText.includes('isn’t open. Showing')"
+
+    # Pick a window in the panel.
+    viewer.open("/display/param-1?hideui=false")
+    viewer.js("document.getElementById('displayMoreButton').click()")
+    viewer.wait("document.querySelectorAll('.windowList .displayRow').length === 2", "the panel does not list windows")
+    viewer.js("[...document.querySelectorAll('.windowList button')].find((b) => b.textContent.includes('Inbox')).click()")
+    viewer.wait(f"{offer} === 'window-7'", "picking a window did not stream it")
+    _check(viewer.js(param) == "com.apple.Safari:Inbox: Zürich & co", f"window URL is {viewer.js('location.href')!r}")
+    _check(viewer.js("location.pathname + new URLSearchParams(location.search).get('hideui')") == "/false", "picking a window lost the other options")
+    _check(viewer.js("document.getElementById('displayMismatchDot').hidden"), "a window shows the resolution mismatch dot")
+    viewer.js("document.getElementById('displayMoreButton').click(); document.getElementById('displayButton').click()")
+    viewer.js("document.getElementById('panel').open || document.getElementById('displayButton').click()")
+    _check(viewer.js("!!document.querySelector('.windowList .active') && !document.querySelector('.modeHost')"),
+           "a streamed window is not marked, or offers display resolutions")
+
+    # Its ID changes when the app restarts. A plain visit finds it again by title.
+    viewer.js("window.__setWindows([window.__win('window-20', 'News'), window.__win('window-21', 'Inbox: Zürich & co')])")
+    viewer.open("/")
+    _check(viewer.js(offer) == "window-21", f"the saved window was not found again: {viewer.js(offer)}")
+
+    # Neither title nor window: the app's front window, then the fallback display.
+    viewer.open("/?window=safari:Closed%20tab")
+    _check(viewer.js(offer) == "window-20", "an unknown title did not use the front window")
+    viewer.open("/?window=Mail&display=2")
+    _check(viewer.js(offer) == "param-2", "a missing window did not fall back to display=2")
+    _check(viewer.js(param) == "Mail" and viewer.js(toast), "a missing window was forgotten or not mentioned")
+
+    # A window that closes while it is streamed.
+    viewer.open("/?window=Safari:News&display=2")
+    _check(viewer.js(offer) == "window-20", "window did not win over display")
+    viewer.js("window.__setWindows([]); void window.__directInputCh.onmessage({ data: 'display-configuration-changed' })")
+    viewer.wait("location.pathname === '/display/param-2'", "a closed window did not fall back to a display")
+    _check(viewer.js(param) == "Safari:News" and viewer.js(toast), "a closed window was forgotten or not mentioned")
+
+    # Saved window that is closed on a plain visit: still remembered after the fallback and a reload.
+    viewer.js("window.__setWindows([])")
+    viewer.open("/")
+    viewer.wait(f"{param} !== null", "the fallback display forgot the saved window")
+    viewer.js("window.__setWindows([window.__win('window-30', 'News')])")
+    viewer.js("window.__stale = true")
+    viewer.cdp.call("Page.reload", session_id=viewer.sid)
+    viewer.wait("!window.__stale && window.__offers?.length > 0", "did not reconnect after reload")
+    _check(viewer.js(offer) == "window-30", "a reopened window was not streamed after a reload")
+
+    # Picking a display forgets the window.
+    viewer.js("document.querySelector('#displaySwitcherItems button').click()")
+    viewer.wait("location.pathname === '/display/param-1'", "could not switch from a window to a display")
+    _check(viewer.js(param) is None and viewer.js("localStorage.getItem('tailremote.lastWindow')") is None,
+           "picking a display kept the window")
+
+
 def _check_hidden_ui(viewer: _Viewer) -> None:
     # Trackpad mode explicitly: an earlier check saved direct touch, where a drag only pans.
     viewer.open("/display/param-1?hideui=true&touch=mouse")
@@ -235,6 +308,13 @@ def run_url_param_checks(cdp: Any, base_url: str, status_state: dict[str, Any], 
         with _viewer(cdp, base_url, wait_until) as viewer:
             _check_watch_only(viewer, touch=False)
             _check_stream_options(viewer)
+        with _viewer(cdp, base_url, wait_until) as viewer:
+            viewer.init(_WINDOWS)
+            viewer.open("/?window=Safari")
+            _check(viewer.js("window.__windowRequests") == 0, "asked for windows on a host without them")
+            status_state["windowCapture"] = True
+            _check_windows(viewer)
+            status_state.pop("windowCapture")
         with _viewer(cdp, base_url, wait_until, mock=False) as viewer:
             viewer.init("delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;")
             viewer.open("/display/param-1?hideui=true", video=False)

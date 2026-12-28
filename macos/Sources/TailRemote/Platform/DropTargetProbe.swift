@@ -51,9 +51,9 @@ final class DropTargetProbe {
         "com.apple.Spotlight",
     ]
 
-    /// Maps normalized `(x, y)` in `[0, 1]` on `displayID` to global CG screen coordinates.
-    nonisolated static func screenPoint(normX: Double, normY: Double, displayID: CGDirectDisplayID) -> CGPoint {
-        let bounds = CGDisplayBounds(displayID)
+    /// Maps normalized `(x, y)` in `[0, 1]` on `target` to global CG screen coordinates.
+    nonisolated static func screenPoint(normX: Double, normY: Double, target: CaptureTarget) -> CGPoint {
+        let bounds = target.bounds
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
         let cx = max(0.0, min(1.0, normX))
         let cy = max(0.0, min(1.0, normY))
@@ -109,9 +109,18 @@ final class DropTargetProbe {
         return DropTargetResult(kind: "folder", label: label, path: url.path)
     }
 
-    /// Probes the on-screen window under normalized `(x, y)` on `displayID`.
-    func probe(normX: Double, normY: Double, displayID: CGDirectDisplayID) async -> DropTargetResult {
-        let point = Self.screenPoint(normX: normX, normY: normY, displayID: displayID)
+    /// Returns false when `target` is a window that is covered and can't be raised.
+    nonisolated static func bringForward(_ target: CaptureTarget, at point: CGPoint) async -> Bool {
+        guard case .window(let id) = target else { return true }
+        return await Task.detached(priority: .userInitiated) { WindowInputGate(id: id).allow(at: point) }.value
+    }
+
+    /// Probes the on-screen window under normalized `(x, y)` on `target`. A streamed window is raised first.
+    func probe(normX: Double, normY: Double, target: CaptureTarget) async -> DropTargetResult {
+        let point = Self.screenPoint(normX: normX, normY: normY, target: target)
+        guard await Self.bringForward(target, at: point) else {
+            return DropTargetResult(kind: "downloads", label: "Downloads")
+        }
         if let axResult = await probeViaAccessibility(at: point) {
             return axResult
         }
@@ -519,9 +528,9 @@ final class DropTargetProbe {
 
     /// Clicks at `(normX, normY)` to focus the target app window and sends `⌘V`.
     /// Returns `true` if events were posted, `false` if permission is unavailable or target activation fails.
-    func pasteAt(normX: Double, normY: Double, displayID: CGDirectDisplayID) async -> Bool {
+    func pasteAt(normX: Double, normY: Double, target: CaptureTarget) async -> Bool {
         guard CGPreflightPostEventAccess() else { return false }
-        let point = Self.screenPoint(normX: normX, normY: normY, displayID: displayID)
+        let point = Self.screenPoint(normX: normX, normY: normY, target: target)
         let targetPID = await Task.detached(priority: .userInitiated) {
             Self.targetPIDAt(point: point)
         }.value

@@ -20,9 +20,9 @@ final class HostController {
     init(displays: PlatformDisplays? = nil) {
         self.displays = displays ?? PlatformDisplays()
     }
-    lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
+    lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ target: CaptureTarget) async -> Bool = { [weak self] normX, normY, target in
         guard let self else { return false }
-        return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
+        return await self.dropProbe.pasteAt(normX: normX, normY: normY, target: target)
     }
     var deviceName: String { Host.current().localizedName ?? "Mac" }
     var access: TSAccess?
@@ -238,6 +238,8 @@ final class HostController {
                 let system = await PlatformStatusCache.shared.snapshot()
                 let sessions = await media.sessionSummaries()
                 response = buildStatusPayload(req, sessions: sessions, system: system)
+            case ("GET", "/api/windows"):
+                response = await Task.detached(priority: .userInitiated) { UncheckedRows(PlatformWindows.list()) }.value.rows
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {

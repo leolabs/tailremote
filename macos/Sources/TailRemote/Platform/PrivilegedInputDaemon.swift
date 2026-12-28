@@ -50,23 +50,29 @@ final class PrivilegedInputClient: @unchecked Sendable {
     static func buildForwardLine(
         sessionID: String,
         display: CGDirectDisplayID,
+        bounds: CGRect? = nil,
         data: Data
     ) -> String? {
         guard BinaryInputFrame.decode(data) != nil else { return nil }
-        return encodeNDJSONEnvelope([
+        var envelope: [String: Any] = [
             "session": sessionID,
             "display": display,
             "payloadB64": data.base64EncodedString(),
-        ])
+        ]
+        if let bounds {
+            envelope["bounds"] = [bounds.minX, bounds.minY, bounds.width, bounds.height].map(Double.init)
+        }
+        return encodeNDJSONEnvelope(envelope)
     }
 
     func forward(
         sessionID: String,
         display: CGDirectDisplayID,
+        bounds: CGRect? = nil,
         data: Data,
         willSend: (() -> Void)? = nil
     ) -> Bool {
-        guard let line = Self.buildForwardLine(sessionID: sessionID, display: display, data: data) else {
+        guard let line = Self.buildForwardLine(sessionID: sessionID, display: display, bounds: bounds, data: data) else {
             return false
         }
         return sendLine(line, willSend: willSend)
@@ -529,13 +535,14 @@ enum PrivilegedInputDaemon {
                     }
                 }
             },
-            onDispatch: { sessionKey, displayID, payloadData in
+            onDispatch: { sessionKey, displayID, bounds, payloadData in
                 DispatchQueue.main.sync {
                     PlatformPower.wakeDisplay(minInterval: 1.0)
                     dispatchSessionFrame(
                         sessions: &sessions,
                         sessionKey: sessionKey,
                         displayID: displayID,
+                        bounds: bounds,
                         payloadData: payloadData
                     )
                 }
@@ -553,19 +560,27 @@ enum PrivilegedInputDaemon {
         sessions: inout [String: PlatformInputSession],
         sessionKey: String,
         displayID: CGDirectDisplayID,
+        bounds: CGRect? = nil,
         payloadData: Data,
         makeSession: (CGDirectDisplayID) -> PlatformInputSession = { PlatformInputSession(display: $0) }
     ) {
         let session: PlatformInputSession
         if let existing = sessions[sessionKey] {
-            existing.setDisplay(displayID)
+            if bounds == nil { existing.setDisplay(displayID) }
             session = existing
         } else {
             let created = makeSession(displayID)
             sessions[sessionKey] = created
             session = created
         }
+        if let bounds { session.useWindowBounds(bounds) }
         session.handleDirect(payloadData)
+    }
+
+    static func windowBounds(_ raw: Any?) -> CGRect? {
+        guard let values = (raw as? [NSNumber])?.map(\.doubleValue), values.count == 4,
+              values.allSatisfy(\.isFinite), values[2] > 0, values[3] > 0 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
 
     static func processClientStream(
@@ -574,7 +589,7 @@ enum PrivilegedInputDaemon {
         registry: ActiveClientRegistry? = nil,
         isAuthorized: (uid_t) -> Bool,
         onRelease: (String) -> Void,
-        onDispatch: (String, CGDirectDisplayID, Data) -> Void,
+        onDispatch: (String, CGDirectDisplayID, CGRect?, Data) -> Void,
         onReleaseAll: () -> Void
     ) {
         registry?.register(fd: fd, peerUID: peerUID)
@@ -619,7 +634,7 @@ enum PrivilegedInputDaemon {
                 }
                 let displayID = CGDirectDisplayID(rawDisplay.uint32Value)
                 let sessionKey = (obj["session"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "display-\(displayID)"
-                onDispatch(sessionKey, displayID, payloadData)
+                onDispatch(sessionKey, displayID, windowBounds(obj["bounds"]), payloadData)
             }
         }
         onReleaseAll()

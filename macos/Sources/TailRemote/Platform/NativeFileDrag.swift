@@ -35,7 +35,7 @@ final class NativeFileDrag {
     typealias DragExecutor = @MainActor (_ urls: [URL], _ geometry: DragGeometry, _ timeoutSeconds: TimeInterval) async -> ExecutionResult
 
     private let hasPostEventAccess: () -> Bool
-    private let displayBoundsProvider: (CGDirectDisplayID) -> CGRect
+    private let boundsProvider: (CaptureTarget) -> CGRect
     private let primaryDisplayHeightProvider: () -> CGFloat
     private let timeoutSeconds: TimeInterval
     private let executor: DragExecutor
@@ -46,13 +46,13 @@ final class NativeFileDrag {
 
     init(
         hasPostEventAccess: @escaping () -> Bool = { CGPreflightPostEventAccess() },
-        displayBoundsProvider: @escaping (CGDirectDisplayID) -> CGRect = { CGDisplayBounds($0) },
+        boundsProvider: @escaping (CaptureTarget) -> CGRect = { $0.bounds },
         primaryDisplayHeightProvider: @escaping () -> CGFloat = { CGDisplayBounds(CGMainDisplayID()).height },
         timeoutSeconds: TimeInterval = 1.5,
         executor: DragExecutor? = nil
     ) {
         self.hasPostEventAccess = hasPostEventAccess
-        self.displayBoundsProvider = displayBoundsProvider
+        self.boundsProvider = boundsProvider
         self.primaryDisplayHeightProvider = primaryDisplayHeightProvider
         self.timeoutSeconds = timeoutSeconds
         self.executor = executor ?? { urls, geometry, timeout in
@@ -199,13 +199,13 @@ final class NativeFileDrag {
         }
     }
 
-    /// Attempts a native file drag-and-drop onto normalized `(normX, normY)` on `displayID`,
+    /// Attempts a native file drag-and-drop onto normalized `(normX, normY)` on `target`,
     /// running `fallback` inside the same FIFO slot ONLY when the drag is definitively `.rejected`.
     func performDropWithFallback(
         urls: [URL],
         at normX: Double,
         normY: Double,
-        displayID: CGDirectDisplayID,
+        target: CaptureTarget,
         fallback: @escaping @MainActor () async -> Bool
     ) async -> (dropped: Bool, pasted: Bool, cancelled: Bool, pending: Bool) {
         guard !urls.isEmpty, normX.isFinite, normY.isFinite else {
@@ -228,7 +228,7 @@ final class NativeFileDrag {
             return (false, pasted, false, false)
         }
 
-        let bounds = displayBoundsProvider(displayID)
+        let bounds = boundsProvider(target)
         guard bounds.width > 0, bounds.height > 0 else {
             guard !Task.isCancelled else { return (false, false, true, false) }
             let pasted = await fallback()
@@ -279,8 +279,8 @@ final class NativeFileDrag {
 
     /// Attempts a native file drag-and-drop without a fallback.
     /// Returns `true` only when the target accepts the drag (`outcome == .dropped`).
-    func performDrop(urls: [URL], at normX: Double, normY: Double, displayID: CGDirectDisplayID) async -> Bool {
-        let res = await performDropWithFallback(urls: urls, at: normX, normY: normY, displayID: displayID) {
+    func performDrop(urls: [URL], at normX: Double, normY: Double, target: CaptureTarget) async -> Bool {
+        let res = await performDropWithFallback(urls: urls, at: normX, normY: normY, target: target) {
             false
         }
         return res.dropped
