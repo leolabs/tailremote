@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.makeStatusBarIcon()
-        statusItem.button?.toolTip = "TailRemote"
+        statusItem.button?.toolTip = "TailRemote Plus"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -211,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
     private var wakeObserver: NSObjectProtocol?
     private var pathMonitor: NWPathMonitor?
-    private let pathMonitorQueue = DispatchQueue(label: "com.reddawn.tailremote.path-monitor", qos: .utility)
+    private let pathMonitorQueue = DispatchQueue(label: "org.leolabs.tailremote.path-monitor", qos: .utility)
     private var lastNetworkPathStatus: NWPath.Status?
 
     private func startTailnetObservers() {
@@ -780,7 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "TailRemote"
+        image.accessibilityDescription = "TailRemote Plus"
         return image
     }
 }

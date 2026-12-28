@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / 'macos/.build/TailRemote.app'
+APP = ROOT / 'macos/.build/TailRemote Plus.app'
 
 
 def run(*args):

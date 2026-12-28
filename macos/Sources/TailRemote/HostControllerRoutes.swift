@@ -230,7 +230,7 @@ extension HostController {
             }
         }
         guard !isSameDeviceRequest(req) else {
-            throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote menu.", status: 409)
+            throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote Plus menu.", status: 409)
         }
         do {
             let parsed = try parseOffer(req)

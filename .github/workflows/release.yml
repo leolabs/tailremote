@@ -189,7 +189,7 @@ jobs:
         run: |
           ./tailrtc/scripts/build_mbedtls_min.sh
           TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
-          python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
+          python3 tests/macos/ui_smoke_fuzz.py --app "macos/.build/TailRemote Plus.app"
 
       - name: Build and package macOS app
         env:
@@ -198,7 +198,7 @@ jobs:
 
       - name: macOS Release smoke gate
         run: |
-          BIN="macos/.build/TailRemote.app/Contents/MacOS/TailRemote"
+          BIN="macos/.build/TailRemote Plus.app/Contents/MacOS/TailRemote"
           LOG="${RUNNER_TEMP:-/tmp}/tailremote-smoke.log"
           OBJC_META=$(otool -ov "$BIN")
           for sym in HubWindow MainWindowController; do
@@ -229,7 +229,7 @@ jobs:
       - name: macOS size ledger
         run: |
           DMG="macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.dmg"
-          APP="macos/.build/TailRemote.app"
+          APP="macos/.build/TailRemote Plus.app"
           BIN_BYTES=$(stat -f%z "$APP/Contents/MacOS/TailRemote")
           WEB_BYTES=$(find "$APP/Contents/Resources/Web" -type f -exec stat -f%z {} + | awk '{s+=$1} END {print s+0}')
           DMG_BYTES=$(stat -f%z "$DMG")

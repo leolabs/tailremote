@@ -387,7 +387,7 @@ final class WindowTracker: @unchecked Sendable {
     }
 
     private let id: CGWindowID
-    private let queue = DispatchQueue(label: "com.reddawn.tailremote.window", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "org.leolabs.tailremote.window", qos: .userInitiated)
     private let onBounds: @Sendable (CGRect) -> Void
     private let onResize: @Sendable () -> Void
     private let onClose: @Sendable () -> Void

@@ -123,7 +123,7 @@ final class TailRTCSession: @unchecked Sendable {
         var pacerActive = false
     }
 
-    private static let logger = Logger(subsystem: "com.reddawn.tailremote", category: "TailRTC")
+    private static let logger = Logger(subsystem: "org.leolabs.tailremote", category: "TailRTC")
     private static let maxPendingInboundDCBytes = 4 * 1024 * 1024
     private static let maxPendingInboundDCItems: Int = 256
     private static let livenessPollIntervalNs: UInt64 = 1_000_000_000

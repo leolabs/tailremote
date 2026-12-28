@@ -2,7 +2,7 @@ import ApplicationServices
 import Foundation
 
 final class TextFocusProbe: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.reddawn.tailremote.text-focus", qos: .utility)
+    private let queue = DispatchQueue(label: "org.leolabs.tailremote.text-focus", qos: .utility)
     private let lock = NSLock()
     private var generation: UInt64 = 0
 

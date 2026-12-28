@@ -11,12 +11,12 @@ Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):
 
 ```sh
 ./macos/install.sh
-open ~/Applications/TailRemote.app
+open ~/Applications/TailRemote\ Plus.app
 ```
 
-This builds `TailRemote.app`, installs it to `~/Applications/TailRemote.app`, and symlinks the CLI to `/opt/homebrew/bin/tailremote`.
+This builds `TailRemote Plus.app`, installs it to `~/Applications/TailRemote Plus.app`, and symlinks the CLI to `/opt/homebrew/bin/tailremote-plus`.
 
-Settings are persisted in `~/Library/Application Support/TailRemote/settings.json`.
+Settings are persisted in `~/Library/Application Support/TailRemote Plus/settings.json`.
 
 ### Windows
 Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md](../windows/README.md) for full Windows setup and build instructions:

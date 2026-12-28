@@ -38,7 +38,7 @@ mkdir -p "$dist"
 
 ../tailrtc/scripts/build_mbedtls_min.sh
 TAILREMOTE_UI_TEST=0 ./build.sh
-app="$PWD/.build/TailRemote.app"
+app="$PWD/.build/TailRemote Plus.app"
 base="TailRemote-${version}-${arch}"
 zip_path="$dist/${base}.zip"
 tar_xz_path="$dist/${base}.tar.xz"
@@ -77,10 +77,10 @@ verify_codesign_metadata() {
 rm -f "$zip_path" "$tar_xz_path" "$dmg_path"
 rm -rf "$staging"
 mkdir -p "$staging"
-cp -R "$app" "$staging/TailRemote.app"
+cp -R "$app" "$staging/TailRemote Plus.app"
 ln -s /Applications "$staging/Applications"
 
-hdiutil create -volname "TailRemote" -srcfolder "$staging" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$dmg_path" >/dev/null
+hdiutil create -volname "TailRemote Plus" -srcfolder "$staging" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$dmg_path" >/dev/null
 rm -rf "$staging"
 if [[ "$arch" == "arm64" ]]; then
     python3 repack-dmg.py "$dmg_path" "$app/Contents/MacOS/TailRemote"

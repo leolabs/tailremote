@@ -76,7 +76,7 @@ def _read_local_key() -> str | None:
         candidates.append(Path(override).parent / "local.key")
     system = platform.system()
     if system == "Darwin":
-        candidates.append(Path.home() / "Library/Application Support/TailRemote/local.key")
+        candidates.append(Path.home() / "Library/Application Support/TailRemote Plus/local.key")
     elif system == "Windows":
         prog_data = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
         candidates.append(Path(prog_data) / "TailRemote" / "local.key")

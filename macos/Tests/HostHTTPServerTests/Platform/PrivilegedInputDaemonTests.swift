@@ -424,13 +424,13 @@ final class PrivilegedInputDaemonTests: XCTestCase {
             proc.waitUntilExit()
             XCTAssertEqual(proc.terminationStatus, 0)
         }
-        try sign(origURL, "com.reddawn.tailremote.test.refresh")
-        try sign(replacementURL, "com.reddawn.tailremote.test.refresh")
-        try sign(wrongIDURL, "com.reddawn.tailremote.test.other")
+        try sign(origURL, "org.leolabs.tailremote.test.refresh")
+        try sign(replacementURL, "org.leolabs.tailremote.test.refresh")
+        try sign(wrongIDURL, "org.leolabs.tailremote.test.other")
 
         var preCapturedReq: SecRequirement?
         let status = SecRequirementCreateWithString(
-            #"identifier "com.reddawn.tailremote.test.refresh""# as CFString,
+            #"identifier "org.leolabs.tailremote.test.refresh""# as CFString,
             [],
             &preCapturedReq
         )

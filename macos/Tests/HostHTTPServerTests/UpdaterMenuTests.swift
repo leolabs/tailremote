@@ -113,6 +113,7 @@ final class UpdaterMenuTests: XCTestCase {
         defaultExecutableURL = defaultApp.appendingPathComponent("Contents/MacOS/TailRemote")
         let execURL = defaultExecutableURL!
         updater = AppUpdater(
+            isEnabled: true,
             makeSessionConfiguration: {
                 let config = URLSessionConfiguration.ephemeral
                 config.protocolClasses = [StubUpdaterURLProtocol.self]
@@ -187,8 +188,27 @@ final class UpdaterMenuTests: XCTestCase {
         return appURL
     }
 
+    func testUpdaterIsDisabledByDefaultAndMakesNoRequests() {
+        XCTAssertFalse(AppUpdater.shared.isEnabled)
+        let execURL = defaultExecutableURL!
+        let disabled = AppUpdater(
+            makeSessionConfiguration: {
+                XCTFail("A disabled updater must not contact the update server")
+                return .ephemeral
+            },
+            executableURLProvider: { execURL }
+        )
+        var message: String?
+        disabled.checkForUpdates(manual: true) { message = $0 }
+        disabled.checkIfStale(minInterval: 0)
+        XCTAssertEqual(message, AppUpdater.updatesDisabledMessage)
+        XCTAssertEqual(disabled.state, .idle)
+        XCTAssertFalse(disabled.installAvailableForRemote())
+    }
+
     func makeTestUpdater(executableURL: URL?) -> AppUpdater {
         AppUpdater(
+            isEnabled: true,
             makeSessionConfiguration: {
                 let config = URLSessionConfiguration.ephemeral
                 config.protocolClasses = [StubUpdaterURLProtocol.self]

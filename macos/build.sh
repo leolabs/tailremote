@@ -69,14 +69,14 @@ if [[ "$configuration" == "release" ]]; then
 fi
 swift build -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
-app="$PWD/.build/TailRemote.app"
+app="$PWD/.build/TailRemote Plus.app"
 
-rm -rf "$app/Contents/Frameworks"
+rm -rf "$app/Contents/Frameworks" "$app/Contents/Library/LaunchDaemons"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/TailRemote.icns "$app/Contents/Resources/"
-cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
+cp Packaging/org.leolabs.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 
@@ -92,7 +92,7 @@ if [[ -n "${SIGN_IDENTITY:-}" ]]; then
 else
     identities=$(security find-identity -v -p codesigning)
     identity=""
-    for installed in "$HOME/Applications/TailRemote.app" "/Applications/TailRemote.app"; do
+    for installed in "$HOME/Applications/TailRemote Plus.app" "/Applications/TailRemote Plus.app"; do
         if [[ -d "$installed" ]]; then
             installed_auth=$(codesign -dvv "$installed" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
             if [[ -n "$installed_auth" ]] && grep -Fq "\"$installed_auth\"" <<< "$identities"; then

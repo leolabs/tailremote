@@ -107,8 +107,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run macOS Release GUI smoke (L1) and seeded UI fuzzer (L2).")
     parser.add_argument(
         "--app",
-        default="macos/.build/TailRemote.app",
-        help="Path to Release TailRemote.app bundle",
+        default="macos/.build/TailRemote Plus.app",
+        help="Path to Release TailRemote Plus.app bundle",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="Deterministic 64-bit PRNG seed for L2")
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS, help="Number of UI fuzz actions for L2")

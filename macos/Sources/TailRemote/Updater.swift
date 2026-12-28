@@ -6,6 +6,9 @@ final class AppUpdater {
     static let shared = AppUpdater()
     static let didChangeNotification = Notification.Name("TailRemoteAppUpdaterDidChange")
 
+    /// Off in this fork: the feed below serves upstream builds, which are signed by another team.
+    nonisolated static let updatesEnabled = false
+    nonisolated static let updatesDisabledMessage = "Updates are disabled in this build."
     nonisolated static let manifestURL = URL(string: "https://updates.tailremote.com/latest.json")!
     private static let appBundleRequiredMessage = "Automatic updates are only available when running from TailRemote.app."
 
@@ -27,6 +30,7 @@ final class AppUpdater {
     }
     var onStateChanged: (([String: Any]) -> Void)?
     private(set) var lastAvailableRelease: UpdateRelease?
+    let isEnabled: Bool
     let manifestEndpoint: URL
     let now: () -> Date
     private var manifestCheckInFlight = false
@@ -37,11 +41,13 @@ final class AppUpdater {
     private let cachedInitialVersion: String?
 
     init(
+        isEnabled: Bool = AppUpdater.updatesEnabled,
         manifestURL: URL = AppUpdater.manifestURL,
         now: @escaping () -> Date = Date.init,
         makeSessionConfiguration: @escaping () -> URLSessionConfiguration = { .ephemeral },
         executableURLProvider: @escaping @Sendable () -> URL? = { InstalledAppBundle.currentProcessExecutableURL() }
     ) {
+        self.isEnabled = isEnabled
         self.manifestEndpoint = manifestURL
         self.now = now
         self.makeSessionConfiguration = makeSessionConfiguration
@@ -111,7 +117,7 @@ final class AppUpdater {
     }
 
     func startAutomaticChecks() {
-        guard periodicTimer == nil else { return }
+        guard isEnabled, periodicTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .seconds(6), repeating: .seconds(24 * 60 * 60), leeway: .seconds(60))
         timer.setEventHandler { [weak self] in
@@ -131,6 +137,10 @@ final class AppUpdater {
         showAlerts: Bool = true,
         completion: (@MainActor (String?) -> Void)? = nil
     ) {
+        guard isEnabled else {
+            completion?(Self.updatesDisabledMessage)
+            return
+        }
         if manifestCheckInFlight {
             pendingManualAlert = pendingManualAlert || (manual && showAlerts)
             if let completion { checkWaiters.append(completion) }

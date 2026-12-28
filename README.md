@@ -228,7 +228,7 @@ All three hosts replace third-party HTTP libraries (`FlyingFox 0.27.1` on macOS,
 
 ## CLI & AI Agents
 
-macOS, Windows, and Linux ship a clean `tailremote` CLI with plain-text output for humans and AI agents (see [SKILL.md](SKILL.md)):
+macOS, Windows, and Linux ship a clean `tailremote` CLI with plain-text output for humans and AI agents (see [SKILL.md](SKILL.md)). On macOS, this command is named `tailremote-plus` so it doesn't clash with the original CLI:
 
 ```sh
 tailremote start                                           # Start host silently & print URL (Linux: tailremote up)
@@ -246,7 +246,7 @@ tailremote stop                                            # Stop host (Linux: s
 ```sh
 # macOS (Swift 5.10+ / Xcode Command Line Tools)
 ./macos/install.sh
-open ~/Applications/TailRemote.app
+open ~/Applications/TailRemote\ Plus.app
 
 # Windows (CMake 3.24+ / Visual Studio 2022 Build Tools)
 .\windows\build.ps1 -Architecture x64

@@ -29,6 +29,7 @@ extension UpdaterMenuTests {
         let executable = app.appendingPathComponent("Contents/MacOS/TailRemote")
         let clock = Locked(Date())
         let updater = AppUpdater(
+            isEnabled: true,
             manifestURL: URL(string: "http://127.0.0.1:\(port)/latest.json")!,
             now: { clock.value }, executableURLProvider: { executable }
         )

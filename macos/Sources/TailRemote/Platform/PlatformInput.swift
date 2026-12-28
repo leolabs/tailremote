@@ -85,7 +85,7 @@ enum BinaryInputFrame: Equatable {
 final class PlatformInputSession: NSObject, @unchecked Sendable {
     private static let queueKey = DispatchSpecificKey<Bool>()
     private static let queue: DispatchQueue = {
-        let queue = DispatchQueue(label: "com.reddawn.tailremote.input", qos: .userInteractive)
+        let queue = DispatchQueue(label: "org.leolabs.tailremote.input", qos: .userInteractive)
         queue.setSpecific(key: queueKey, value: true)
         return queue
     }()
