@@ -87,7 +87,7 @@ final class HostController {
     }
 
     @inline(never)
-    private func buildNextDirectConfig(enabled: Bool?, port: UInt16?, rotateToken: Bool) throws -> DirectNetworkConfig {
+    private func buildNextDirectConfig(enabled: Bool?, port: UInt16?, rotateToken: Bool, frameHosts: [String]?) throws -> DirectNetworkConfig {
         var next = directConfig
         if let enabled { next.enabled = enabled }
         if let port {
@@ -96,6 +96,7 @@ final class HostController {
             }
             next.port = port
         }
+        if let frameHosts { next.frameHosts = frameHosts }
         if rotateToken || (next.enabled && next.token.isEmpty) {
             next.token = DirectNetworkConfig.generateToken()
         }
@@ -106,6 +107,7 @@ final class HostController {
         enabled: Bool? = nil,
         port: UInt16? = nil,
         rotateToken: Bool = false,
+        frameHosts: [String]? = nil,
         completion: @escaping @MainActor (Result<DirectNetworkConfig, Error>) -> Void
     ) {
         if directUpdating {
@@ -114,12 +116,12 @@ final class HostController {
                     completion(.failure(PlatformError("Host unavailable.", status: 500)))
                     return
                 }
-                self.runUpdateDirect(enabled: enabled, port: port, rotateToken: rotateToken, completion: completion)
+                self.runUpdateDirect(enabled: enabled, port: port, rotateToken: rotateToken, frameHosts: frameHosts, completion: completion)
             }
             return
         }
         directUpdating = true
-        runUpdateDirect(enabled: enabled, port: port, rotateToken: rotateToken, completion: completion)
+        runUpdateDirect(enabled: enabled, port: port, rotateToken: rotateToken, frameHosts: frameHosts, completion: completion)
     }
 
     private func finishDirectUpdate() {
@@ -135,11 +137,12 @@ final class HostController {
         enabled: Bool?,
         port: UInt16?,
         rotateToken: Bool,
+        frameHosts: [String]?,
         completion: @escaping @MainActor (Result<DirectNetworkConfig, Error>) -> Void
     ) {
         let next: DirectNetworkConfig
         do {
-            next = try buildNextDirectConfig(enabled: enabled, port: port, rotateToken: rotateToken)
+            next = try buildNextDirectConfig(enabled: enabled, port: port, rotateToken: rotateToken, frameHosts: frameHosts)
         } catch {
             directError = error.localizedDescription
             finishDirectUpdate()

@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, setEmbedToken } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
@@ -607,6 +607,7 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
     authReady();
     try {
       await api('/api/auth', 'POST', { token });
+      setEmbedToken(token);
       authForm.reset();
       legacyToken = '';
       showConnection(t('conn.connecting'));

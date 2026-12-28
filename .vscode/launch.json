@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:tailremote}/macos",
+      "name": "Debug TailRemote (macos)",
+      "target": "TailRemote",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug TailRemote (macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:tailremote}/macos",
+      "name": "Release TailRemote (macos)",
+      "target": "TailRemote",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release TailRemote (macos)"
+    }
+  ]
+}

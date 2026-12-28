@@ -83,6 +83,9 @@ extension AppLanguage {
     direct.portApply
     direct.portHint
     direct.portInvalid
+    direct.frameHostsTitle
+    direct.frameHostsHint
+    direct.frameHostsInvalid
     devices.title
     devices.looking
     devices.emptyTitle
@@ -160,6 +163,9 @@ extension AppLanguage {
         Apply
         1024-65535 (excluding 7443 and 17581)
         Enter a port between 1024 and 65535 (not 7443 or 17581).
+        Allowed iframe hosts
+        Comma-separated. The embedding page must use http.
+        Not a valid host: {hosts}
         My Devices
         Looking for your other devices…
         No other devices yet
@@ -235,6 +241,9 @@ extension AppLanguage {
         应用
         1024-65535（不含 7443 与 17581）
         请输入 1024 至 65535 之间的端口（不能为 7443 或 17581）。
+        允许嵌入 iframe 的主机
+        以逗号分隔。嵌入页面必须使用 http。
+        无效的主机：{hosts}
         我的设备
         正在查找其他设备…
         暂无其他设备
@@ -310,6 +319,9 @@ extension AppLanguage {
         套用
         1024-65535（不含 7443 與 17581）
         請輸入 1024 至 65535 之間的連接埠（不可為 7443 或 17581）。
+        允許嵌入 iframe 的主機
+        以逗號分隔。嵌入頁面必須使用 http。
+        無效的主機：{hosts}
         我的裝置
         正在搜尋其他裝置…
         尚無其他裝置
@@ -385,6 +397,9 @@ extension AppLanguage {
         適用
         1024-65535（7443 と 17581 を除く）
         1024〜65535 のポートを入力してください（7443・17581 は不可）。
+        iframe 埋め込みを許可するホスト
+        カンマ区切り。埋め込み元ページは http を使用する必要があります。
+        無効なホスト: {hosts}
         マイデバイス
         他のデバイスを検索中…
         他のデバイスはありません
@@ -460,6 +475,9 @@ extension AppLanguage {
         적용
         1024-65535 (7443, 17581 제외)
         1024~65535 사이의 포트를 입력하세요 (7443, 17581 제외).
+        iframe 삽입을 허용할 호스트
+        쉼표로 구분합니다. 삽입하는 페이지는 http를 사용해야 합니다.
+        잘못된 호스트: {hosts}
         내 기기
         다른 기기 검색 중…
         다른 기기가 아직 없습니다
@@ -535,6 +553,9 @@ extension AppLanguage {
         Übernehmen
         1024-65535 (ohne 7443 und 17581)
         Gib einen Port zwischen 1024 und 65535 ein (nicht 7443 oder 17581).
+        Erlaubte iframe-Hosts
+        Durch Kommas getrennt. Die einbettende Seite muss http verwenden.
+        Kein gültiger Host: {hosts}
         Meine Geräte
         Suche nach anderen Geräten…
         Noch keine anderen Geräte
@@ -610,6 +631,9 @@ extension AppLanguage {
         Appliquer
         1024-65535 (hors 7443 et 17581)
         Saisissez un port entre 1024 et 65535 (hors 7443 et 17581).
+        Hôtes iframe autorisés
+        Séparés par des virgules. La page qui intègre doit utiliser http.
+        Hôte non valide : {hosts}
         Mes appareils
         Recherche d’autres appareils…
         Aucun autre appareil
@@ -685,6 +709,9 @@ extension AppLanguage {
         Aplicar
         1024-65535 (excepto 7443 y 17581)
         Introduce un puerto entre 1024 y 65535 (excepto 7443 y 17581).
+        Hosts de iframe permitidos
+        Separados por comas. La página que lo incrusta debe usar http.
+        Host no válido: {hosts}
         Mis dispositivos
         Buscando otros dispositivos…
         Aún no hay otros dispositivos
@@ -760,6 +787,9 @@ extension AppLanguage {
         Aplicar
         1024-65535 (exceto 7443 e 17581)
         Digite uma porta entre 1024 e 65535 (exceto 7443 e 17581).
+        Hosts de iframe permitidos
+        Separados por vírgulas. A página que incorpora deve usar http.
+        Host inválido: {hosts}
         Meus dispositivos
         Procurando outros dispositivos…
         Ainda não há outros dispositivos

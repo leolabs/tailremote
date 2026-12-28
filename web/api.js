@@ -66,6 +66,22 @@ export function getClientId(storage) {
   return id;
 }
 
+const EMBED_TOKEN_KEY = 'tailremote.embedToken';
+
+/** Remember the access token when embedded; cross-site iframes can't use the sign-in cookie. */
+export function setEmbedToken(token) {
+  if (window === window.top) return;
+  window.__trEmbedToken = token;
+  if (token) writeStorage('sessionStorage', EMBED_TOKEN_KEY, token);
+  else removeStorage('sessionStorage', EMBED_TOKEN_KEY);
+}
+
+/** Auth headers for same-origin requests: empty unless embedded (index.html sets the token). */
+export function authHeaders() {
+  const token = globalThis.window?.__trEmbedToken;
+  return token ? { 'X-TailRemote-Token': token } : {};
+}
+
 export async function api(path, method = 'GET', body, { signal } = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;
@@ -83,7 +99,7 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
       response = await fetch(path, {
         method,
         cache: 'no-store',
-        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        headers: body === undefined ? authHeaders() : { ...authHeaders(), 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal,
       });
@@ -108,6 +124,7 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
     throw error;
   }
   if (!response.ok) {
+    if (response.status === 401 && data.authRequired) setEmbedToken('');
     const rawError = typeof data.error === 'string' ? data.error.trim() : '';
     const error = new Error(localizeError(rawError, data.code, response.status));
     error.status = response.status;

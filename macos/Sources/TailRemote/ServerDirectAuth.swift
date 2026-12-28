@@ -2,6 +2,8 @@ import Foundation
 
 extension HostHTTPServer {
     private static let directCookieName = "tr_direct"
+    /// Sent by the web client only when embedded, where browsers withhold the cross-site cookie.
+    private static let embedTokenHeader = "x-tailremote-token"
     private static let authWindowSeconds: TimeInterval = 60
     private static let authMaxFailures = 5
     private static let authMaxTrackedPeers = 256
@@ -9,6 +11,17 @@ extension HostHTTPServer {
     // MARK: - Direct Network (LAN / VPN) Handler
 
     func httpResponseDirect(to request: HTTPRequest) async -> HostResponse {
+        let response = await directResponse(to: request)
+        let isPage = response.headers["content-type"]?.lowercased().hasPrefix("text/html") == true
+        guard isPage || response.status == 302,
+              let policy = directConfig.frameAncestorsPolicy else { return response }
+        var headers = response.headers
+        headers["x-frame-options"] = nil
+        headers["content-security-policy"] = policy
+        return HostResponse(status: response.status, headers: headers, body: response.body, file: response.file)
+    }
+
+    private func directResponse(to request: HTTPRequest) async -> HostResponse {
         guard directConfig.enabled, !directConfig.token.isEmpty else {
             return .error("Direct Network is disabled.", status: 403)
         }
@@ -37,7 +50,7 @@ extension HostHTTPServer {
                     return HostResponse(
                         status: 302,
                         headers: [
-                            "location": "/",
+                            "location": embedBootstrapLocation(token: matchedToken),
                             "cache-control": "no-store",
                             "referrer-policy": "no-referrer",
                             "set-cookie": makeDirectCookie(token: matchedToken),
@@ -84,21 +97,29 @@ extension HostHTTPServer {
 
         var authenticated = false
         var clearStaleCookie = false
-        if let cookieValue = extractDirectCookie(request) {
+        let cookieValue = extractDirectCookie(request)
+        let embedToken = directConfig.frameHosts.isEmpty ? nil : headers[Self.embedTokenHeader]
+        if cookieValue != nil || embedToken != nil {
             if let retryAfter = rateLimitRetryAfter(peerIP) {
                 return rateLimitedResponse(retryAfter: retryAfter)
             }
-            if !directConfig.token.isEmpty && DirectNetworkConfig.constantTimeEqual(cookieValue, directConfig.token) {
+            if let cookieValue, DirectNetworkConfig.constantTimeEqual(cookieValue, directConfig.token) {
+                authenticated = true
+            } else if let embedToken, DirectNetworkConfig.tokenMatches(embedToken, expected: directConfig.token) {
                 authenticated = true
             } else {
                 recordAuthFailure(peerIP)
                 if let retryAfter = rateLimitRetryAfter(peerIP) {
                     return rateLimitedResponse(retryAfter: retryAfter, clearCookie: true)
                 }
-                clearStaleCookie = true
+                clearStaleCookie = cookieValue != nil
             }
         }
-        if request.path.hasPrefix("/api/"), !authenticated {
+        // Downloads are plain links that can't carry the header. When embedding is allowed, the
+        // random per-file token, only ever sent to signed-in viewers, authorizes them instead.
+        let isEmbedDownload = !directConfig.frameHosts.isEmpty
+            && request.method == "GET" && request.path == "/api/files/download"
+        if request.path.hasPrefix("/api/"), !authenticated, !isEmbedDownload {
             var extra: [String: String] = [:]
             if clearStaleCookie { extra["Set-Cookie"] = makeClearDirectCookie() }
             return .error("Authentication required.", status: 401, authRequired: true, extraHeaders: extra)
@@ -114,6 +135,14 @@ extension HostHTTPServer {
             return HostResponse(status: resp.status, headers: respHeaders, body: resp.body, file: resp.file)
         }
         return resp
+    }
+
+    /// Embedded pages need the token themselves; a fragment hands it over without it reaching
+    /// logs or referrers, and the page strips it from the URL right away.
+    private func embedBootstrapLocation(token: String) -> String {
+        guard !directConfig.frameHosts.isEmpty,
+              let encoded = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return "/" }
+        return "/#t=" + encoded
     }
 
     private func makeBootstrapResponse(base: HostResponse, path: String, token: String) -> HostResponse {

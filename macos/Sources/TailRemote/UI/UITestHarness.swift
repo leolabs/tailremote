@@ -168,6 +168,7 @@ enum UITestHarness {
         check(vc.directTabBtn.control.accessibilityPerformPress(), "smoke-tab-direct")
         win.layoutIfNeeded()
         check(model.shareTab == .direct && !vc.directCard.view.isHidden, "smoke-tab-direct-state")
+        check(!vc.directCard.frameHostsField.isHiddenOrHasHiddenAncestor && vc.directCard.frameHostsField.frame.width > 0, "smoke-frame-hosts-visible")
 
         check(vc.directCard.portPill.accessibilityPerformPress(), "smoke-popover-open")
         pump(0.02)

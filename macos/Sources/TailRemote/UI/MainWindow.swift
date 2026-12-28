@@ -247,6 +247,10 @@ final class HubViewController: NSViewController {
             guard let self else { done(nil); return }
             self.model.setDirectPort(port, completion: done)
         }
+        directCard.onSetFrameHosts = { [weak self] hosts, done in
+            guard let self else { done(nil); return }
+            self.model.setDirectFrameHosts(hosts, completion: done)
+        }
 
         model.onChange = { [weak self] state in self?.render(state) }
 

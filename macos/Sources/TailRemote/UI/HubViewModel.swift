@@ -32,6 +32,7 @@ struct HubState: Equatable {
     let selectedDirectAddress: String
     let directError: String?
     let directCopied: Bool
+    let directFrameHosts: [String]
     let shareTab: HubViewModel.ShareTab
     let aiCopiedTarget: AICopyTarget?
     let updaterState: AppUpdater.State
@@ -172,6 +173,9 @@ final class HubViewModel {
     var directError: String? {
         didSet { if directError != oldValue { notifyChange() } }
     }
+    var directFrameHosts: [String] = [] {
+        didSet { if directFrameHosts != oldValue { notifyChange() } }
+    }
     var directCopied = false {
         didSet { if directCopied != oldValue { notifyChange() } }
     }
@@ -270,6 +274,7 @@ final class HubViewModel {
             selectedDirectAddress: selectedDirectAddress,
             directError: directError,
             directCopied: directCopied,
+            directFrameHosts: directFrameHosts,
             shareTab: shareTab,
             aiCopiedTarget: aiCopiedTarget,
             updaterState: updater.state,
@@ -323,6 +328,7 @@ final class HubViewModel {
             }
             directPort = host.directConfig.port
             directToken = host.directConfig.token
+            directFrameHosts = host.directConfig.frameHosts
             directError = host.directError
             let ifaces = DirectNetwork.interfaces()
             directInterfaces = ifaces
@@ -498,6 +504,16 @@ final class HubViewModel {
 
     func setDirectPort(_ port: UInt16, completion: @escaping @MainActor (String?) -> Void) {
         host.updateDirect(port: port) { [weak self] result in
+            self?.refreshLocal()
+            switch result {
+            case .success: completion(nil)
+            case .failure(let error): completion(error.localizedDescription)
+            }
+        }
+    }
+
+    func setDirectFrameHosts(_ hosts: [String], completion: @escaping @MainActor (String?) -> Void) {
+        host.updateDirect(frameHosts: hosts) { [weak self] result in
             self?.refreshLocal()
             switch result {
             case .success: completion(nil)

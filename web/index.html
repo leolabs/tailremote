@@ -33,13 +33,29 @@
     <link rel="modulepreload" href="/transfer-queue.js" />
     <link rel="modulepreload" href="/zoom.js" />
     <script>
-      if (location.search.includes('token=')) {
+      {
         const u = new URL(location.href);
-        u.searchParams.delete('token');
-        history.replaceState(null, '', u.pathname + u.search + u.hash);
+        const hashToken = u.hash.startsWith('#t=') ? decodeURIComponent(u.hash.slice(3)) : '';
+        const linkToken = u.searchParams.get('token') || hashToken;
+        if (linkToken) {
+          u.searchParams.delete('token');
+          history.replaceState(null, '', u.pathname + u.search + (hashToken ? '' : u.hash));
+        }
+        // Cross-site iframes never get the sign-in cookie, so embedded pages send the token themselves.
+        if (window !== window.top) {
+          let saved = null;
+          try {
+            if (linkToken) sessionStorage.setItem('tailremote.embedToken', linkToken);
+            else saved = sessionStorage.getItem('tailremote.embedToken');
+          } catch {}
+          window.__trEmbedToken = linkToken || saved || '';
+        }
       }
       if (!window.__trInitialStatus) {
-        window.__trStatusFetch = fetch('/api/status', { cache: 'no-store' });
+        window.__trStatusFetch = fetch('/api/status', {
+          cache: 'no-store',
+          headers: window.__trEmbedToken ? { 'X-TailRemote-Token': window.__trEmbedToken } : {},
+        });
         window.__trStatusFetch.catch(() => {});
       }
     </script>

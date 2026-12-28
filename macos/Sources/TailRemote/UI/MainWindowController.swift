@@ -36,6 +36,23 @@ final class HubWindow: NSWindow {
         super.layoutIfNeeded()
         repositionTrafficLights()
     }
+
+    /// Ends text editing so the field commits its value. AppKit doesn't do this on its own when
+    /// the user clicks the background or a custom control, or switches to another app.
+    func commitEditing() {
+        guard let editor = firstResponder as? NSTextView, editor.isFieldEditor else { return }
+        makeFirstResponder(nil)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown,
+           let editor = firstResponder as? NSTextView, editor.isFieldEditor,
+           let field = editor.delegate as? NSView,
+           !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
+            commitEditing()
+        }
+        super.sendEvent(event)
+    }
 }
 
 @MainActor
@@ -81,6 +98,7 @@ final class MainWindowController: NSObject {
             nc.addObserver(self, selector: #selector(windowDidResize(_:)), name: NSWindow.didResizeNotification, object: win)
             nc.addObserver(self, selector: #selector(windowDidEndLiveResize(_:)), name: NSWindow.didEndLiveResizeNotification, object: win)
             nc.addObserver(self, selector: #selector(windowDidBecomeKey(_:)), name: NSWindow.didBecomeKeyNotification, object: win)
+            nc.addObserver(self, selector: #selector(windowDidResignKey(_:)), name: NSWindow.didResignKeyNotification, object: win)
             nc.addObserver(self, selector: #selector(windowWillStartLiveResize(_:)), name: NSWindow.willStartLiveResizeNotification, object: win)
             nc.addObserver(self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: win)
             win.repositionTrafficLights()
@@ -97,6 +115,8 @@ final class MainWindowController: NSObject {
         suppressNextBecomeKeyRefresh = !shouldRefresh && !(window?.isKeyWindow ?? false)
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
+        // AppKit focuses the first text field on open; don't start out editing it.
+        if isInitialPresentation { window?.makeFirstResponder(nil) }
         window?.repositionTrafficLights()
         NSApp.activate(ignoringOtherApps: true)
         if !uiTestMode { startPolling() }
@@ -125,6 +145,10 @@ final class MainWindowController: NSObject {
         model.refreshLocal()
         model.refreshViewingPeers()
         model.refreshPeers()
+    }
+
+    @objc private func windowDidResignKey(_ notification: Notification) {
+        window?.commitEditing()
     }
 
     @objc private func windowWillStartLiveResize(_ notification: Notification) {
@@ -164,6 +188,7 @@ final class MainWindowController: NSObject {
         peerTimer?.invalidate()
         peerTimer = nil
         let closingWindow = notification.object as? NSWindow ?? window
+        window?.commitEditing()
         // Hide Dock icon again once closed.
         DispatchQueue.main.async {
             let hasVisibleMainWindow = NSApp.windows.contains {

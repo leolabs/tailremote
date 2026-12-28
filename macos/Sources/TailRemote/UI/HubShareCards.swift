@@ -408,14 +408,33 @@ final class TailscaleShareCard {
 
 // MARK: - Direct Share Card
 
+/// The app has no Edit menu, so the standard editing shortcuts are dispatched here.
+final class EditableTextField: NSTextField {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let editor = currentEditor(),
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "x": editor.cut(nil)
+        case "c": editor.copy(nil)
+        case "v": editor.paste(nil)
+        case "a": editor.selectAll(nil)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}
+
 @MainActor
-final class DirectShareCard: NSObject {
+final class DirectShareCard: NSObject, NSTextFieldDelegate {
     let view = NSView()
     var onToggleEnabled: ((Bool) -> Void)?
     var onSelectAddress: ((String) -> Void)?
     var onCopyLink: (() -> Void)?
     var onRotateToken: (() -> Void)?
     var onSetPort: ((UInt16, @escaping @MainActor (String?) -> Void) -> Void)?
+    var onSetFrameHosts: (([String], @escaping @MainActor (String?) -> Void) -> Void)?
     var onCopyErrorForAI: (() -> Void)? {
         get { aiCopyButton.onClick }
         set { aiCopyButton.onClick = newValue }
@@ -445,6 +464,12 @@ final class DirectShareCard: NSObject {
     private let aiCopyButton = ModernButton(variant: .secondary, compact: true, title: AppLanguage.shared.t("ai.copy"))
     private let aiRow = HubTheme.makeStack(orientation: .horizontal, alignment: .centerY, spacing: 8)
     private var qrBadge = QRCodeBadge()
+
+    private let frameHostsTitle = HubTheme.makeLabel("", size: 12, weight: .medium)
+    let frameHostsField = EditableTextField()
+    private let frameHostsFootnote = HubTheme.makeLabel("", size: 11, color: .secondaryLabelColor, singleLine: false)
+    private var savedFrameHosts = ""
+    private var frameHostsError: String?
 
     private var currentInterfaces: [DirectNetworkInterface] = []
     private var selectedInterfaceAddress: String?
@@ -532,6 +557,22 @@ final class DirectShareCard: NSObject {
         expandedStack.addArrangedSubview(HubTheme.makeDivider(alpha: 0.45))
         expandedStack.addArrangedSubview(bodyRow)
 
+        frameHostsField.translatesAutoresizingMaskIntoConstraints = false
+        frameHostsField.bezelStyle = .roundedBezel
+        frameHostsField.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        frameHostsField.placeholderString = "homeassistant.local, 192.168.1.10:8123"
+        frameHostsField.cell?.isScrollable = true
+        frameHostsField.cell?.wraps = false
+        frameHostsField.delegate = self
+        frameHostsField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Card content width: window minus body (18) and card (16) insets on each side.
+        frameHostsFootnote.preferredMaxLayoutWidth = HubTheme.windowWidth - 68
+        frameHostsFootnote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        expandedStack.addArrangedSubview(HubTheme.makeStack(
+            [frameHostsTitle, frameHostsField, frameHostsFootnote],
+            orientation: .vertical, alignment: .width, spacing: 6
+        ))
+
         aiRow.addArrangedSubview(aiCopyButton)
         aiRow.addArrangedSubview(HubTheme.makeSpacer(priority: .init(1)))
         aiRow.isHidden = true
@@ -596,6 +637,45 @@ final class DirectShareCard: NSObject {
         rotateButton.toolTip = rotateHelp
         rotateButton.customAccessibilityLabel = rotateHelp
         qrBadge.update(url: state.directQRURL)
+
+        frameHostsTitle.stringValue = lang.t("direct.frameHostsTitle")
+        frameHostsField.setAccessibilityLabel(lang.t("direct.frameHostsTitle"))
+        let hosts = state.directFrameHosts.joined(separator: ", ")
+        // Background refreshes must not overwrite text being edited or a rejected draft.
+        if frameHostsField.currentEditor() == nil, frameHostsError == nil {
+            frameHostsField.stringValue = hosts
+        }
+        savedFrameHosts = hosts
+        updateFrameHostsFootnote(lang: lang)
+    }
+
+    private func updateFrameHostsFootnote(lang: AppLanguage = .shared) {
+        frameHostsFootnote.stringValue = frameHostsError ?? lang.t("direct.frameHostsHint")
+        frameHostsFootnote.textColor = frameHostsError == nil ? .secondaryLabelColor : .systemOrange
+    }
+
+    /// Called on Return and when the field loses focus.
+    func controlTextDidEndEditing(_ notification: Notification) {
+        let draft = frameHostsField.stringValue
+        let parsed = DirectNetworkConfig.parseFrameHosts(draft)
+        guard parsed.invalid.isEmpty else {
+            frameHostsError = AppLanguage.shared.t("direct.frameHostsInvalid", ["hosts": parsed.invalid.joined(separator: ", ")])
+            updateFrameHostsFootnote()
+            return
+        }
+        frameHostsError = nil
+        updateFrameHostsFootnote()
+        let normalized = parsed.hosts.joined(separator: ", ")
+        guard normalized != savedFrameHosts else {
+            if draft != normalized { frameHostsField.stringValue = normalized }
+            return
+        }
+        onSetFrameHosts?(parsed.hosts) { [weak self] error in
+            guard let self, let error else { return }
+            if self.frameHostsField.currentEditor() == nil { self.frameHostsField.stringValue = draft }
+            self.frameHostsError = error
+            self.updateFrameHostsFootnote()
+        }
     }
 
     @objc private func switchToggled(_ sender: NSSwitch) {

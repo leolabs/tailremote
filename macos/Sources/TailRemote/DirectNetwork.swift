@@ -16,15 +16,18 @@ struct DirectNetworkConfig: Equatable, Sendable {
     var enabled: Bool = false
     var port: UInt16 = defaultPort
     var token: String = ""
+    /// Normalized hosts (see `parseFrameHosts`) allowed to embed the viewer in an iframe.
+    var frameHosts: [String] = []
 
     var dictionary: [String: Any] {
-        ["enabled": enabled, "port": Int(port), "token": token]
+        ["enabled": enabled, "port": Int(port), "token": token, "frameHosts": frameHosts]
     }
 
-    init(enabled: Bool = false, port: UInt16 = defaultPort, token: String = "") {
+    init(enabled: Bool = false, port: UInt16 = defaultPort, token: String = "", frameHosts: [String] = []) {
         self.enabled = enabled
         self.port = port
         self.token = token
+        self.frameHosts = frameHosts
     }
 
     init?(dictionary dict: [String: Any]) {
@@ -34,6 +37,59 @@ struct DirectNetworkConfig: Equatable, Sendable {
         self.enabled = enabled
         self.port = UInt16(port)
         self.token = token
+        self.frameHosts = Self.storedFrameHosts(dict)
+    }
+
+    /// Settings files are user-editable, so stored hosts go through the same validation as typed ones.
+    static func storedFrameHosts(_ dict: [String: Any]) -> [String] {
+        parseFrameHosts((dict["frameHosts"] as? [String] ?? []).joined(separator: ",")).hosts
+    }
+
+    /// Parses comma-separated `host[:port]` entries. Hosts are written into a response header,
+    /// so anything outside a strict hostname/IPv4 character set is reported as invalid.
+    static func parseFrameHosts(_ text: String) -> (hosts: [String], invalid: [String]) {
+        var hosts: [String] = []
+        var invalid: [String] = []
+        for part in text.split(separator: ",") {
+            let entry = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !entry.isEmpty else { continue }
+            var host = entry.lowercased()
+            for scheme in ["http://", "https://"] where host.hasPrefix(scheme) {
+                host.removeFirst(scheme.count)
+                if host.hasSuffix("/") { host.removeLast() }
+                break
+            }
+            if !isValidFrameHost(host) {
+                invalid.append(entry)
+            } else if !hosts.contains(host) {
+                hosts.append(host)
+            }
+        }
+        return (hosts, invalid)
+    }
+
+    private static func isValidFrameHost(_ value: String) -> Bool {
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count <= 2 else { return false }
+        if parts.count == 2 {
+            guard parts[1].utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+                  let port = Int(parts[1]), (1...65535).contains(port) else { return false }
+        }
+        var name = parts[0]
+        if name.hasPrefix("*.") { name = name.dropFirst(2) }
+        guard !name.isEmpty, name.utf8.count <= 253 else { return false }
+        return name.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
+            !label.isEmpty && label.utf8.count <= 63 && label.utf8.allSatisfy {
+                (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D || $0 == 0x5F
+            }
+        }
+    }
+
+    /// CSP value allowing the configured hosts to frame the viewer, or nil when framing is denied.
+    var frameAncestorsPolicy: String? {
+        guard !frameHosts.isEmpty else { return nil }
+        // Without a port, CSP only matches the scheme's default port.
+        return "frame-ancestors " + frameHosts.map { $0.contains(":") ? $0 : $0 + ":*" }.joined(separator: " ")
     }
 
     private static let crockfordAlphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ".utf8)
@@ -539,7 +595,10 @@ enum SettingsStore {
                 let port = JSONObject.int(sub, "port").flatMap { (1...65535).contains($0) ? UInt16($0) : nil }
                     ?? DirectNetworkConfig.defaultPort
                 let token = (sub["token"] as? String) ?? ""
-                return DirectNetworkConfig(enabled: enabled, port: port, token: token)
+                return DirectNetworkConfig(
+                    enabled: enabled, port: port, token: token,
+                    frameHosts: DirectNetworkConfig.storedFrameHosts(sub)
+                )
             }
         }
         return DirectNetworkConfig(enabled: !tailscaleInstalled())
